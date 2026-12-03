@@ -70,7 +70,8 @@
   }
   function setSessionId(value) {
     try {
-      sessionStorage.setItem(SID_KEY, value);
+      if (value) sessionStorage.setItem(SID_KEY, value);
+      else sessionStorage.removeItem(SID_KEY);
     } catch (error) {
       console.warn("Không thể lưu phiên chat trong trình duyệt.", error);
     }
@@ -316,9 +317,14 @@
     const signal = state.controller.signal;
 
     try {
+      const config = window.LOCAL_GUIDE_CONFIG || {};
+      const tokenKey = config.TOKEN_KEY || "localguide_token";
+      const token = localStorage.getItem(tokenKey);
+      const headers = { "Content-Type": "application/json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetchWithRetry(c.apiBase + c.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(body),
       }, signal, REQUEST_TIMEOUT_MS, REQUEST_RETRIES);
       if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
@@ -423,6 +429,7 @@
       else if (bot && !failed && gotResult) bot.innerHTML = fmt(raw);
       state.controller = null;
       setBusy(false);
+      document.dispatchEvent(new CustomEvent("dgchat:completed"));
     }
   }
 
@@ -480,5 +487,12 @@
     }
   }
 
-  window.DGChat = { init, send: sendMessage, stop: () => state.controller && state.controller.abort() };
+  window.DGChat = {
+    init,
+    send: sendMessage,
+    stop: () => state.controller && state.controller.abort(),
+    getSessionId,
+    setSessionId,
+    isBusy: () => state.busy,
+  };
 })();

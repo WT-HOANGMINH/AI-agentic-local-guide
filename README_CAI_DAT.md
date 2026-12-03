@@ -113,5 +113,6 @@ Mở `chat.html`. Nếu không nhận được dữ liệu, mở DevTools -> Net
 - Nội dung (hỏi gì, chọn gì, xếp thế nào, tiết kiệm bao nhiêu phút) do thuật toán tính; kho câu trong `nlg.py` chỉ lo cách diễn đạt.
 - Các dòng "Phân tích câu hỏi..., Trích thông tin..." là kết quả thật của từng bước; hiệu ứng hiện từng chữ là hiệu ứng hiển thị.
 - Thời gian di chuyển khi thiếu tọa độ là ước lượng theo bảng khu vực (khoảng 90% địa điểm của bạn chưa có tọa độ).
-- Session hội thoại lưu trong RAM: khởi động lại server là mất lịch trình đang sửa.
+- Hội thoại của tài khoản được lưu trong cơ sở dữ liệu và có thể mở lại ở mục "Lịch sử chat". Hội thoại khách chưa đăng nhập chỉ nằm trong RAM.
+- Khi deploy production, tạo PostgreSQL bền vững và đặt biến `DATABASE_URL` của dịch vụ web thành connection string của database đó. Không dùng SQLite trên ổ đĩa ephemeral của dịch vụ web; redeploy/restart có thể làm mất tài khoản và lịch sử nếu database bị tạo lại.
 - Chưa có dữ liệu khách sạn nên intent `accommodation` chưa trả được kết quả; chưa có dữ liệu thời tiết.

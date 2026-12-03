@@ -137,10 +137,16 @@
 
   async function post(path, body) {
     let response;
+    const config = window.LOCAL_GUIDE_CONFIG || {};
+    const tokenKey = config.TOKEN_KEY || 'localguide_token';
+    const token = localStorage.getItem(tokenKey);
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     try {
       response = await fetch(base() + path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
+        credentials: 'include',
         body: JSON.stringify(body)
       });
     } catch (error) {

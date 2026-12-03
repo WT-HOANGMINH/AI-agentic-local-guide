@@ -9,7 +9,7 @@
   // Tu nap CSS cua widget
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "css/chat-widget.css?v=chat-ui-polish-5";
+  css.href = "css/chat-widget.css?v=chat-widget-layout-3";
   document.head.appendChild(css);
 
   const root = document.createElement("div");
@@ -68,49 +68,65 @@
                 aria-label="Đóng trò chuyện">×</button>
       </header>
 
-      <div class="dgfw-messages"
-           id="dgfw-messages"
-           role="log"
-           aria-label="Nội dung trò chuyện"
-           aria-live="polite">
-      </div>
-
-      <div class="dgfw-suggestions" id="dgfw-suggestions">
-        <button type="button"
-                data-dgfw-prompt="Gợi ý 5 địa điểm nổi tiếng ở Đà Nẵng">
-          📍 Địa điểm nổi tiếng
+      <div class="dgfw-body">
+        <aside class="dgfw-conversation-tools"
+               aria-label="Lịch sử chat">
+        <button type="button" class="dgfw-new-chat" id="dgfw-new-chat">
+          ＋ Cuộc trò chuyện mới
         </button>
+        <div class="dgfw-history-title">Lịch sử chat</div>
+        <div class="dgfw-history-list" id="dgfw-history-list"
+             aria-label="Các cuộc trò chuyện đã lưu">
+          <span class="dgfw-history-empty">Đang tải lịch sử...</span>
+        </div>
+        </aside>
 
-        <button type="button"
-                data-dgfw-prompt="Đà Nẵng có những món ăn đặc sản nào?">
-          🍜 Ăn gì ở Đà Nẵng?
-        </button>
+        <div class="dgfw-chat-content">
+          <div class="dgfw-messages"
+               id="dgfw-messages"
+               role="log"
+               aria-label="Nội dung trò chuyện"
+               aria-live="polite">
+          </div>
 
-        <button type="button"
-                data-dgfw-prompt="Lên lịch trình du lịch Đà Nẵng 2 ngày 1 đêm">
-          🗺️ Lên lịch trình
-        </button>
-      </div>
+          <div class="dgfw-suggestions" id="dgfw-suggestions">
+            <button type="button"
+                    data-dgfw-prompt="Gợi ý 5 địa điểm nổi tiếng ở Đà Nẵng">
+              📍 Địa điểm nổi tiếng
+            </button>
 
-      <form class="dgfw-form" id="dgfw-form">
-        <input id="dgfw-input"
-               type="text"
-               placeholder="Hỏi AI về Đà Nẵng..."
-               aria-label="Nhập câu hỏi cho AI"
-               maxlength="2000"
-               autocomplete="off"
-               required>
+            <button type="button"
+                    data-dgfw-prompt="Đà Nẵng có những món ăn đặc sản nào?">
+              🍜 Ăn gì ở Đà Nẵng?
+            </button>
 
-        <button id="dgfw-send"
-                type="submit"
-                aria-label="Gửi câu hỏi">
-          ➤
-        </button>
-      </form>
+            <button type="button"
+                    data-dgfw-prompt="Lên lịch trình du lịch Đà Nẵng 2 ngày 1 đêm">
+              🗺️ Lên lịch trình
+            </button>
+          </div>
 
-      <div class="dgfw-note">
-        ✨ Khám phá Đà Nẵng cùng trợ lý AI
-        <span class="dgfw-resize-note"> · Kéo góc dưới bên phải để đổi kích thước</span>
+          <form class="dgfw-form" id="dgfw-form">
+            <input id="dgfw-input"
+                   type="text"
+                   placeholder="Hỏi AI về Đà Nẵng..."
+                   aria-label="Nhập câu hỏi cho AI"
+                   maxlength="2000"
+                   autocomplete="off"
+                   required>
+
+            <button id="dgfw-send"
+                    type="submit"
+                    aria-label="Gửi câu hỏi">
+              ➤
+            </button>
+          </form>
+
+          <div class="dgfw-note">
+            ✨ Khám phá Đà Nẵng cùng trợ lý AI
+            <span class="dgfw-resize-note"> · Kéo góc dưới bên phải để đổi kích thước</span>
+          </div>
+        </div>
       </div>
     </section>
   `;
@@ -171,11 +187,21 @@
 
   const dismiss = root.querySelector("#dgfw-dismiss");
   const messages = root.querySelector("#dgfw-messages");
+  const historyList = root.querySelector("#dgfw-history-list");
+  const newChatButton = root.querySelector("#dgfw-new-chat");
   const form = root.querySelector("#dgfw-form");
   const input = root.querySelector("#dgfw-input");
   const sendButton = root.querySelector("#dgfw-send");
 
   let sending = false;
+  let historyAuthenticated = false;
+  let conversationSelectionMade = false;
+  let savedConversations = [];
+
+  const WELCOME =
+    "Xin chào! 👋 Mình là trợ lý AI của DaNang Guide. " +
+    "Bạn muốn khám phá địa điểm, thưởng thức ẩm thực " +
+    "hay lên lịch trình du lịch Đà Nẵng?";
 
   function addMessage(type, content) {
     const bubble = document.createElement("div");
@@ -209,12 +235,111 @@
     }
   }
 
-  addMessage(
-    "assistant",
-    "Xin chào! 👋 Mình là trợ lý AI của DaNang Guide. " +
-    "Bạn muốn khám phá địa điểm, thưởng thức ẩm thực " +
-    "hay lên lịch trình du lịch Đà Nẵng?"
-  );
+  addMessage("assistant", WELCOME);
+
+  function showHistoryStatus(message) {
+    const status = document.createElement("span");
+    status.className = "dgfw-history-empty";
+    status.textContent = message;
+    historyList.replaceChildren(status);
+  }
+
+  function renderConversationList(conversations) {
+    historyList.replaceChildren();
+    if (!conversations.length) {
+      showHistoryStatus("Chưa có cuộc trò chuyện nào.");
+      return;
+    }
+
+    const activeSessionId = window.DGChat?.getSessionId();
+    conversations.forEach(conversation => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dgfw-history-item";
+      button.textContent = conversation.title || "Cuộc trò chuyện";
+      button.title = button.textContent;
+      button.setAttribute(
+        "aria-current",
+        String(conversation.session_id === activeSessionId)
+      );
+      button.addEventListener("click", async () => {
+        if (sending || window.DGChat?.isBusy()) return;
+        conversationSelectionMade = true;
+        try {
+          const history = await API.getChatHistory(conversation.session_id);
+          window.DGChat.setSessionId(history.session_id);
+          messages.replaceChildren();
+          history.messages.forEach(item => {
+            addMessage(item.role === "user" ? "user" : "assistant", item.content);
+          });
+          if (!history.messages.length) addMessage("assistant", WELCOME);
+          renderConversationList(savedConversations);
+        } catch (error) {
+          showHistoryStatus(error.message || "Không thể tải lịch sử chat.");
+        }
+      });
+      historyList.appendChild(button);
+    });
+  }
+
+  async function refreshConversationHistory(restoreLatest = false) {
+    if (window.LOCAL_GUIDE_CONFIG?.USE_MOCK) {
+      showHistoryStatus("Đăng nhập tài khoản trực tuyến để xem lịch sử chat.");
+      return;
+    }
+
+    if (!window.API || typeof API.listChatHistory !== "function") {
+      showHistoryStatus("Không thể tải lịch sử chat.");
+      return;
+    }
+
+    try {
+      if (!historyAuthenticated) {
+        const user = await API.getProfile();
+        if (!user) {
+          showHistoryStatus("Đăng nhập để xem lịch sử chat.");
+          return;
+        }
+        historyAuthenticated = true;
+      }
+
+      const result = await API.listChatHistory();
+      savedConversations = result.conversations || [];
+      renderConversationList(savedConversations);
+
+      if (restoreLatest && !conversationSelectionMade && savedConversations.length) {
+        const currentSessionId = window.DGChat?.getSessionId();
+        const current = savedConversations.find(
+          item => item.session_id === currentSessionId
+        );
+        const selected = current || savedConversations[0];
+        const history = await API.getChatHistory(selected.session_id);
+        window.DGChat.setSessionId(history.session_id);
+        messages.replaceChildren();
+        history.messages.forEach(item => {
+          addMessage(item.role === "user" ? "user" : "assistant", item.content);
+        });
+        if (!history.messages.length) addMessage("assistant", WELCOME);
+        renderConversationList(savedConversations);
+      }
+    } catch (error) {
+      showHistoryStatus(error.message || "Không thể tải lịch sử chat.");
+    }
+  }
+
+  newChatButton.addEventListener("click", () => {
+    if (sending || window.DGChat?.isBusy()) return;
+    conversationSelectionMade = true;
+    window.DGChat?.setSessionId(null);
+    messages.replaceChildren();
+    addMessage("assistant", WELCOME);
+    if (historyAuthenticated) renderConversationList(savedConversations);
+    input.focus();
+  });
+
+  document.addEventListener("dgchat:completed", () => {
+    if (historyAuthenticated) void refreshConversationHistory();
+  });
 
   function openChat() {
     panel.hidden = false;
@@ -622,6 +747,9 @@ dismiss.addEventListener("click", () => {
 
   // Cho phep cac script khac mo widget
   window.openDaNangChat = openChat;
+  window.DGChatWidget = {
+    refreshHistory: () => refreshConversationHistory(true),
+  };
 
 // Cap nhat vi tri loi chao khi thay doi kich thuoc man hinh
 window.addEventListener("resize", positionGreeting);

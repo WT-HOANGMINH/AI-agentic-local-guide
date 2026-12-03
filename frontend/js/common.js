@@ -604,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       const script = document.createElement('script');
-      script.src = `${src}?v=nearby-gps-1`;
+      script.src = `${src}?v=chat-widget-layout-3`;
       script.onload = resolve;
       script.onerror = () => reject(new Error(`Không tải được ${src}`));
       document.body.appendChild(script);
@@ -631,6 +631,9 @@ document.addEventListener('DOMContentLoaded', () => {
           userClass: 'dgfw-message dgfw-user',
           botClass: 'dgfw-message dgfw-assistant',
         });
+        if (window.DGChatWidget) {
+          window.DGChatWidget.refreshHistory();
+        }
       })
       .catch(error => console.error(error.message));
   }

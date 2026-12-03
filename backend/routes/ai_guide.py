@@ -20,15 +20,19 @@ import re
 import time
 import uuid
 from collections import OrderedDict
+from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
+from backend.auth_utils import get_current_user, get_optional_current_user
 from backend.database import SessionLocal
+from backend.models.ai_chat import AIChatConversation, AIChatMessage
+from backend.models.user import User
 from backend.services import nlg
 from backend.services import dialogue
 from backend.services.dialogue import State, respond
@@ -50,11 +54,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ai-guide", tags=["AI Local Guide"])
 
-# RAM session store: simple single-process session continuity.
-# For production/multiple workers, move this to Redis or a database.
+# RAM cache keeps dialogue state between requests; authenticated turns are stored in the DB.
 MAX_SESSIONS = 500
 SESSION_TTL_SECONDS = 60 * 60 * 6
-SESSIONS: OrderedDict[str, tuple[State, float]] = OrderedDict()
+SESSIONS: OrderedDict[tuple[int | None, str], tuple[State, float]] = OrderedDict()
 _SESSIONS_LOCK = RLock()
 
 # --- LLM routing / rewriting policy (xem .env.example) ---------------------------------
@@ -115,6 +118,18 @@ class ResetRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=64)
 
 
+def get_chat_user(
+    request: Request,
+    current_user: User | None = Depends(get_optional_current_user),
+) -> User | None:
+    if current_user is None and (
+        request.headers.get("authorization")
+        or request.cookies.get("danang_session")
+    ):
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+    return current_user
+
+
 def _clean_message(message: str) -> str:
     value = (message or "").strip()
     if not value:
@@ -141,22 +156,145 @@ def _prune_sessions(now: float) -> None:
         SESSIONS.popitem(last=False)
 
 
-def _get_state(session_id: str | None) -> tuple[str, State]:
+def _get_state(
+    session_id: str | None,
+    user_id: int | None = None,
+) -> tuple[str, State]:
     now = time.monotonic()
+    sid = session_id or uuid.uuid4().hex
+    cache_key = (user_id, sid)
     with _SESSIONS_LOCK:
         _prune_sessions(now)
-        sid = session_id or uuid.uuid4().hex
-        entry = SESSIONS.get(sid)
+        entry = SESSIONS.get(cache_key)
 
         if entry is None:
             state = State()
+            if user_id is not None:
+                db = SessionLocal()
+                try:
+                    conversation = db.query(AIChatConversation).filter(
+                        AIChatConversation.user_id == user_id,
+                        AIChatConversation.session_id == sid,
+                    ).first()
+                    if conversation:
+                        messages = (
+                            db.query(AIChatMessage)
+                            .filter(
+                                AIChatMessage.conversation_id == conversation.id
+                            )
+                            .order_by(AIChatMessage.id.desc())
+                            .limit(12)
+                            .all()
+                        )
+                        state.history = [
+                            {"role": item.role, "content": item.content}
+                            for item in reversed(messages)
+                        ]
+                finally:
+                    db.close()
         else:
             state = entry[0]
 
-        SESSIONS[sid] = (state, now)
-        SESSIONS.move_to_end(sid)
+        SESSIONS[cache_key] = (state, now)
+        SESSIONS.move_to_end(cache_key)
         _prune_sessions(now)
         return sid, state
+
+
+def _persist_turn(user_id: int | None, session_id: str, message: str, answer: str) -> None:
+    if user_id is None:
+        return
+
+    db = SessionLocal()
+    try:
+        conversation = db.query(AIChatConversation).filter(
+            AIChatConversation.user_id == user_id,
+            AIChatConversation.session_id == session_id,
+        ).first()
+        if conversation is None:
+            conversation = AIChatConversation(
+                user_id=user_id,
+                session_id=session_id,
+                title=message[:200],
+            )
+            db.add(conversation)
+            db.flush()
+
+        db.add_all([
+            AIChatMessage(
+                conversation_id=conversation.id,
+                role="user",
+                content=message,
+            ),
+            AIChatMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=answer,
+            ),
+        ])
+        conversation.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not save AI chat history for user %s.", user_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Không thể lưu lịch sử chat lúc này. Vui lòng thử lại.",
+        )
+    finally:
+        db.close()
+
+
+@router.get("/history")
+def list_chat_history(current_user: User = Depends(get_current_user)):
+    db = SessionLocal()
+    try:
+        conversations = (
+            db.query(AIChatConversation)
+            .filter(AIChatConversation.user_id == current_user.id)
+            .order_by(AIChatConversation.updated_at.desc())
+            .limit(100)
+            .all()
+        )
+        return {
+            "conversations": [
+                {
+                    "session_id": conversation.session_id,
+                    "title": conversation.title,
+                    "updated_at": conversation.updated_at,
+                    "message_count": len(conversation.messages),
+                }
+                for conversation in conversations
+            ]
+        }
+    finally:
+        db.close()
+
+
+@router.get("/history/{session_id}")
+def get_chat_history(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    db = SessionLocal()
+    try:
+        conversation = db.query(AIChatConversation).filter(
+            AIChatConversation.user_id == current_user.id,
+            AIChatConversation.session_id == session_id,
+        ).first()
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hội thoại.")
+
+        return {
+            "session_id": conversation.session_id,
+            "title": conversation.title,
+            "messages": [
+                {"role": item.role, "content": item.content}
+                for item in conversation.messages
+            ],
+        }
+    finally:
+        db.close()
 
 
 def _normalise_reply(reply: Any) -> dict[str, Any]:
@@ -427,9 +565,13 @@ def _response_payload(reply: dict[str, Any], session_id: str) -> dict[str, Any]:
 
 
 @router.post("/chat")
-async def chat(req: ChatRequest):
+async def chat(
+    req: ChatRequest,
+    current_user: User | None = Depends(get_chat_user),
+):
     message = _clean_message(req.message)
-    sid, state = _get_state(req.session_id)
+    user_id = current_user.id if current_user else None
+    sid, state = _get_state(req.session_id, user_id)
 
     try:
         reply = await _compute_request(
@@ -449,15 +591,20 @@ async def chat(req: ChatRequest):
         ) from exc
 
     answer = await run_in_threadpool(_apply_llm, message, state, reply)
+    _persist_turn(user_id, sid, message, answer)
     _record_turn(state, message, answer)
     return _response_payload(reply, sid)
 
 
 @router.post("/ask")
-async def ask_ai_guide(req: GuideRequest):
+async def ask_ai_guide(
+    req: GuideRequest,
+    current_user: User | None = Depends(get_chat_user),
+):
     """Legacy endpoint retained for older frontend/Postman integrations."""
     message = _clean_message(req.message)
-    sid, state = _get_state(req.session_id)
+    user_id = current_user.id if current_user else None
+    sid, state = _get_state(req.session_id, user_id)
 
     try:
         reply = await _compute_request(
@@ -475,6 +622,7 @@ async def ask_ai_guide(req: GuideRequest):
         ) from exc
 
     answer = await run_in_threadpool(_apply_llm, message, state, reply)
+    _persist_turn(user_id, sid, message, answer)
     _record_turn(state, message, answer)
     return _response_payload(reply, sid)
 
@@ -491,7 +639,10 @@ def _completed_step_text(step: Any) -> str:
 
 
 @router.post("/chat-stream")
-async def chat_stream(req: ChatRequest):
+async def chat_stream(
+    req: ChatRequest,
+    current_user: User | None = Depends(get_chat_user),
+):
     """
     SSE-compatible endpoint (giao thức không đổi: session, status, step, token, links,
     suggestions, result, error, done).
@@ -503,7 +654,8 @@ async def chat_stream(req: ChatRequest):
     frontend replaces what was streamed.
     """
     message = _clean_message(req.message)
-    sid, state = _get_state(req.session_id)
+    user_id = current_user.id if current_user else None
+    sid, state = _get_state(req.session_id, user_id)
 
     async def event_generator():
         yield _sse({"type": "session", "session_id": sid})
@@ -583,6 +735,8 @@ async def chat_stream(req: ChatRequest):
                 })
 
             answer = _full_text(reply)
+            _persist_turn(user_id, sid, message, answer)
+            _record_turn(state, message, answer)
 
             # Retain V1-style result metadata for clients that consume it.
             yield _sse({
@@ -594,11 +748,17 @@ async def chat_stream(req: ChatRequest):
                 "router": reply.get("router", "local"),
                 **_meta(reply),
             })
-            _record_turn(state, message, answer)
             yield _sse({"type": "done", "session_id": sid})
 
         except asyncio.CancelledError:
             raise
+        except HTTPException as exc:
+            logger.exception("AI Guide /chat-stream request failed.")
+            yield _sse({
+                "type": "error",
+                "text": str(exc.detail),
+            })
+            yield _sse({"type": "done", "session_id": sid})
         except Exception:
             logger.exception("AI Guide /chat-stream failed")
             yield _sse({
@@ -619,9 +779,26 @@ async def chat_stream(req: ChatRequest):
 
 
 @router.post("/reset")
-async def reset(req: ResetRequest):
+async def reset(
+    req: ResetRequest,
+    current_user: User | None = Depends(get_chat_user),
+):
+    user_id = current_user.id if current_user else None
+    cache_key = (user_id, req.session_id)
     with _SESSIONS_LOCK:
-        SESSIONS.pop(req.session_id, None)
+        SESSIONS.pop(cache_key, None)
+    if user_id is not None:
+        db = SessionLocal()
+        try:
+            conversation = db.query(AIChatConversation).filter(
+                AIChatConversation.user_id == user_id,
+                AIChatConversation.session_id == req.session_id,
+            ).first()
+            if conversation is not None:
+                db.delete(conversation)
+                db.commit()
+        finally:
+            db.close()
     return {"success": True, "session_id": req.session_id}
 
 
@@ -640,7 +817,7 @@ async def health():
         "success": True,
         "service": "ai-guide",
         "slot_model_ready": ready,
-        "session_storage": "memory",
+        "session_storage": "database_for_authenticated_users",
         "llm_provider": "ollama",
         "llm_enabled": llm["available"],
         "llm_model": llm["model"],

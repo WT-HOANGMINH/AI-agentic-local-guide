@@ -30,6 +30,7 @@ from backend.models.user import User
 from backend.schemas.auth import GoogleLoginRequest, LoginRequest, LoginResponse
 from backend.schemas.user import UserRegister, UserResponse
 from backend.services.auth_service import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
     create_access_token,
     get_password_hash,
     verify_password,
@@ -285,7 +286,7 @@ def _oauth_session_response(user: User, provider: str) -> RedirectResponse:
         httponly=True,
         secure=IS_PRODUCTION,
         samesite=_session_cookie_samesite(),
-        max_age=3600,
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
     response.headers["Cache-Control"] = "no-store"

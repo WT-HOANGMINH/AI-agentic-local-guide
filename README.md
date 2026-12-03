@@ -40,7 +40,7 @@
 | **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 |
 | **AI / Agent** | Mô hình intent Scikit-learn đã huấn luyện, TF-IDF ranker, Ollama cục bộ và planner nội bộ |
 | **Bảo mật** | JWT (python-jose), Bcrypt |
-| **Cơ sở dữ liệu** | MySQL (Chính) / Tự động chuyển đổi sang SQLite (Dự phòng) |
+| **Cơ sở dữ liệu** | PostgreSQL cho production; MySQL hoặc SQLite cho local |
 | **Frontend** | Vanilla HTML5/CSS3, JavaScript ES Modules (Kiến trúc Module hóa) |
 | **Bản đồ** | Leaflet.js, OpenStreetMap Tiles |
 
@@ -150,7 +150,7 @@ SECRET_KEY=agentic-ai-local-guide-secret-key-2026
 ```
 
 > [!NOTE]
-> Chat chính `/api/ai-guide/chat-stream` dùng mô hình Scikit-learn để định tuyến ý định và xếp hạng địa điểm, Ollama để hiểu ngữ cảnh/bổ sung diễn đạt, và dialogue/planner cục bộ để tạo dữ liệu đã xác minh. Khi Ollama không khả dụng, hệ thống dùng kết quả dialogue cục bộ. Địa điểm, giá và dữ kiện địa phương chỉ được khẳng định khi có dữ liệu xác minh. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**.
+> Chat chính `/api/ai-guide/chat-stream` dùng mô hình Scikit-learn để định tuyến ý định và xếp hạng địa điểm, Ollama để hiểu ngữ cảnh/bổ sung diễn đạt, và dialogue/planner cục bộ để tạo dữ liệu đã xác minh. Khi Ollama không khả dụng, hệ thống dùng kết quả dialogue cục bộ. Địa điểm, giá và dữ kiện địa phương chỉ được khẳng định khi có dữ liệu xác minh. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**. Tài khoản và lịch sử chat đã đăng nhập được lưu trong database; phiên đăng nhập có hiệu lực 7 ngày; production phải dùng PostgreSQL bền vững qua `DATABASE_URL`.
 
 #### Đăng nhập Google / Facebook (tùy chọn)
 
@@ -281,7 +281,7 @@ CI và Render cũng sinh hai mô hình AI trong quá trình build. Bộ phân lo
 Hệ thống được thiết kế theo tiêu chuẩn công nghiệp với khả năng chịu lỗi cao:
 
 1. **Database Fallback**:
-   Nếu máy chưa cài đặt hoặc chưa khởi động dịch vụ MySQL trên cổng `3306`, [`backend/database.py`](backend/database.py) sẽ tự động kích hoạt cơ sở dữ liệu nhúng **SQLite** (`sqlite:///./local_guide.db`) để ứng dụng không bị gián đoạn.
+   Khi chạy local, nếu không cấu hình `DATABASE_URL`, [`backend/database.py`](backend/database.py) dùng **SQLite** tại `local_guide.db` trong thư mục dự án, không phụ thuộc thư mục khởi chạy. Production yêu cầu `DATABASE_URL` PostgreSQL; hãy trỏ tới database bền vững, không dùng ổ đĩa ephemeral của web service để giữ tài khoản và lịch sử chat qua redeploy.
 2. **Chat AI nội bộ**:
    [`backend/routes/agent.py`](backend/routes/agent.py) dùng LangGraph ReAct với Ollama cục bộ. Luồng chat chính kết hợp Scikit-learn, Ollama và planner cục bộ.
 3. **Frontend Mock Fallback**:
