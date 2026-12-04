@@ -68,6 +68,50 @@ def test_famous_attractions_returns_five_and_refinement_choices():
     }
 
 
+def test_requested_attraction_count_and_detailed_descriptions_are_honored():
+    places = install_fake_repo()
+    full_description = (
+        "Mô tả đầy đủ về cảnh quan, trải nghiệm tham quan và nét đặc trưng của địa điểm. "
+        "Nội dung này dài hơn giới hạn tóm tắt thông thường."
+    )
+    attractions = [place for place in places if place.category == "tourist_attraction"]
+    for place in attractions:
+        place.description = f"{place.name}: {full_description}"
+
+    answer = _talk(
+        dg.State(),
+        "Giới thiệu 10 địa điểm du lịch Đà Nẵng, mỗi địa điểm khoảng 100 từ",
+        "attraction",
+    )
+    place_lines = [
+        line for line in answer["text"].splitlines()
+        if line.split(".", 1)[0].isdigit()
+    ]
+
+    assert len(place_lines) == 10
+    assert answer["text"].count(full_description) == 10
+
+
+def test_requested_attraction_count_does_not_exceed_available_data():
+    places = [
+        place for place in install_fake_repo()
+        if place.category == "tourist_attraction"
+    ][:7]
+    install_fake_repo(places)
+
+    answer = _talk(
+        dg.State(),
+        "Gợi ý 10 địa điểm du lịch ở Đà Nẵng",
+        "attraction",
+    )
+    place_lines = [
+        line for line in answer["text"].splitlines()
+        if line.split(".", 1)[0].isdigit()
+    ]
+
+    assert len(place_lines) == 7
+
+
 def test_nearby_query_asks_for_location_without_claiming_gps():
     if not model_ready():
         return

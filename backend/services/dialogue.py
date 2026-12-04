@@ -240,12 +240,27 @@ def explain(plan, lang, only=None):
     return " ".join(out)
 
 
-def brief(p):
-    desc = (p.description or "").strip().split(". ")[0][:110]
+def brief(p, detailed=False, lang="vi"):
+    desc = (p.description or "").strip()
+    if not detailed:
+        desc = desc.split(". ")[0][:110]
     bits = [desc] if desc else []
+    if detailed and p.address:
+        bits.append(("Địa chỉ: " if lang == "vi" else "Address: ") + p.address)
     if p.opening_hours and "kiem tra" not in strip_accents(p.opening_hours):
-        bits.append(p.opening_hours)
-    return " – ".join(bits)
+        hours_label = ("Giờ mở cửa: " if lang == "vi" else "Opening hours: ") if detailed else ""
+        bits.append(hours_label + p.opening_hours)
+    return ("\n   " if detailed else " – ").join(bits)
+
+
+def wants_detailed_descriptions(message):
+    cue = strip_accents(message)
+    return bool(
+        re.search(r"\b(?:chi tiet|mo ta|detailed|in detail|description)\b", cue)
+        or re.search(r"\bmoi\b.{0,60}\btu\b", cue)
+        or re.search(r"\b(?:\d+\s+)?words?\s+(?:each|per place)\b", cue)
+        or re.search(r"\beach\b.{0,60}\bwords?\b", cue)
+    )
 
 
 # ---------- tìm kiếm ----------
@@ -372,6 +387,11 @@ def handle_search(st, db, intent, msg, slots, place, steps):
     steps.append("Đang truy cập cơ sở dữ liệu địa điểm")
     interests = slots.get("interests", [])
     famous = intent == "attraction" and not interests and not place
+    requested_count = slots.get("stops_per_day", 5)
+    if type(requested_count) is not int:
+        requested_count = 5
+    requested_count = min(max(requested_count, 1), 10)
+    detailed = intent == "attraction" and wants_detailed_descriptions(msg)
     query = " ".join([msg] + [INTEREST_QUERY[i] for i in interests] + [MEAL_QUERY.get(meal, "")]
                      + slots.get("dish", []) + (["noi tieng bieu tuong"] if famous else []))
     results = rk.rank(query, k=12, categories=CATEGORY_OF[intent], anchor=place)
@@ -379,11 +399,16 @@ def handle_search(st, db, intent, msg, slots, place, steps):
     if meal:
         results = [p for p in results if fits_meal(p, meal)]
         steps.append(f"Đang lọc quán mở cửa phù hợp bữa {meal}: còn {len(results)} quán")
-    results = results[:5 if intent == "attraction" else 4]
+    results = results[:requested_count if intent == "attraction" else 4]
     if not results:
         return reply(nlg.say("no_result", lang), steps, compose.sug_menu(lang))
     lines = [nlg.search_intro(lang, compose.short(place.name) if place else "", meal)]
-    lines += [f"{i}. {p.name}" + (f" – {brief(p)}" if brief(p) else "") for i, p in enumerate(results, 1)]
+    for i, p in enumerate(results, 1):
+        details = brief(p, detailed=detailed, lang=lang)
+        if detailed:
+            lines.append(f"{i}. {p.name}" + (f"\n   {details}" if details else ""))
+        else:
+            lines.append(f"{i}. {p.name}" + (f" – {details}" if details else ""))
     if famous:
         lines.append("\n(Mình chọn theo mức độ nổi bật trong dữ liệu hiện có; đây không phải bảng xếp hạng chính thức.)")
     links = []
