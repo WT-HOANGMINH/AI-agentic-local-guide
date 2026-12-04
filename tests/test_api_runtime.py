@@ -266,6 +266,23 @@ def test_chat_stream_hides_place_count_in_progress_step(monkeypatch):
     assert "(49 địa điểm)" not in response.text
 
 
+def test_chat_stream_emits_processing_error_before_completion(monkeypatch):
+    def fail_request(*args, **kwargs):
+        raise RuntimeError("weather service unavailable")
+
+    monkeypatch.setattr(ai_guide, "_compute_request", fail_request)
+
+    response = TestClient(app).post(
+        "/api/ai-guide/chat-stream",
+        json={"message": "weather", "session_id": "stream-error-test"},
+    )
+
+    assert response.status_code == 200
+    assert '"type": "error"' in response.text
+    assert '"type": "done"' in response.text
+    assert '"type": "result"' not in response.text
+
+
 def test_google_oauth_reports_missing_configuration(monkeypatch):
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "")
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "")

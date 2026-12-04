@@ -372,11 +372,15 @@
             if (!signal.aborted) bot.innerHTML = fmt(raw);
             if (signal.aborted) return;
           } else if (bot) bot.innerHTML = fmt(raw);
+          gotResult = true;
           steps.finish();
           renderItineraryAction(box, ev.itinerary);
           renderSuggestions(box, ev);
-          gotResult = true;
         } else if (ev.type === "error") {
+          if (gotResult) {
+            console.warn("Ignoring a stream error received after the final result.", ev.text);
+            return;
+          }
           failed = true;
           steps.status("");
           if (bot) {

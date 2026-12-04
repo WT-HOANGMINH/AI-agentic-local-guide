@@ -199,9 +199,15 @@
         await revealText(event.text, h.onToken);
       }
       else if (event.type === 'result') {
-        if (h.onResult) await h.onResult(event);
         resultReceived = true;
-      } else if (event.type === 'error' && h.onError) h.onError(event.text);
+        if (h.onResult) await h.onResult(event);
+      } else if (event.type === 'error') {
+        if (resultReceived) {
+          console.warn('Ignoring a stream error received after the final result.', event.text);
+        } else if (h.onError) {
+          h.onError(event.text);
+        }
+      }
       else if (event.type === 'done' && h.onDone) await h.onDone();
     }
 
