@@ -782,6 +782,19 @@ async getProfile() {
   // CHAT AI
   // ==============================
 
+  async listChatHistory() {
+    return this.request('/api/ai-guide/history', {
+      auth: true
+    });
+  },
+
+  async getChatHistory(sessionId) {
+    return this.request(
+      `/api/ai-guide/history/${encodeURIComponent(sessionId)}`,
+      { auth: true }
+    );
+  },
+
   async chat(message) {
 
     if (!CFG.USE_MOCK) {

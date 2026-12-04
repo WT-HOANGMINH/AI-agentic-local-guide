@@ -105,109 +105,23 @@
       </div>
     </form>
 
+    <!-- Chuyển đến lịch trình -->
+    <div class="mb-4">
+      <a
+        class="btn btn-outline-primary"
+        href="itinerary.html"
+      >
+        Xem lịch trình đã lưu →
+      </a>
+    </div>
+
     <!-- Danh sách địa điểm -->
     <div id="places-grid" class="row g-4"></div>
     <button id="load-more" class="btn btn-outline-primary mt-4" type="button" hidden>
       Tải thêm địa điểm
     </button>
 
-    <!-- Chuyển đến lịch trình -->
-    <a
-      class="btn btn-outline-primary mt-4"
-      href="itinerary.html"
-    >
-      Xem lịch trình đã lưu →
-    </a>
-
   </main>
-
-<!-- Hop thoai them dia diem vao lich trinh -->
-<div
-  class="modal fade"
-  id="addToItineraryModal"
-  tabindex="-1"
-  aria-labelledby="addToItineraryModalLabel"
-  aria-hidden="true"
->
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2
-          class="modal-title fs-5"
-          id="addToItineraryModalLabel"
-        >
-          Thêm địa điểm vào lịch trình
-        </h2>
-
-        <button
-          type="button"
-          class="btn-close"
-          data-bs-dismiss="modal"
-          aria-label="Đóng"
-        ></button>
-      </div>
-
-      <div class="modal-body">
-        <p
-          id="selected-place-name"
-          class="fw-semibold mb-3"
-        ></p>
-
-        <div class="mb-3">
-          <label
-            for="trip-total-days"
-            class="form-label"
-          >
-            Tổng số ngày du lịch Đà Nẵng
-          </label>
-
-          <select
-            id="trip-total-days"
-            class="form-select"
-          ></select>
-        </div>
-
-        <div class="mb-3">
-          <label
-            for="trip-selected-day"
-            class="form-label"
-          >
-            Thêm địa điểm vào ngày
-          </label>
-
-          <select
-            id="trip-selected-day"
-            class="form-select"
-          ></select>
-        </div>
-
-        <div
-          id="itinerary-modal-message"
-          class="text-danger small"
-          role="alert"
-        ></div>
-      </div>
-
-      <div class="modal-footer">
-        <button
-          type="button"
-          class="btn btn-outline-secondary"
-          data-bs-dismiss="modal"
-        >
-          Hủy
-        </button>
-
-        <button
-          type="button"
-          class="btn btn-primary"
-          id="confirm-add-to-itinerary"
-        >
-          Lưu địa điểm
-        </button>
-      </div>
-    </div>
-  </div>
-</div>
 
   <!-- Chân trang -->
   <div id="site-footer"></div>
@@ -216,16 +130,16 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
   <!-- Cấu hình dự án -->
-  <script src="js/config.js?v=2"></script>
+  <script src="js/config.js?v=hybrid-20261124"></script>
 
   <!-- Dữ liệu địa điểm -->
   <script src="js/data.js"></script>
 
   <!-- Kết nối API -->
-  <script src="js/api.js?v=integration-days-1"></script>
+  <script src="js/api.js?v=chat-history-2"></script>
 
   <!-- Giao diện chung -->
-  <script src="js/common.js?v=chat-ui-polish-5"></script>
+  <script src="js/common.js?v=chat-widget-layout-3"></script>
 
   <!-- Xử lý tìm kiếm và hiển thị địa điểm -->
   <script src="js/places.js?v=place-images-3"></script>

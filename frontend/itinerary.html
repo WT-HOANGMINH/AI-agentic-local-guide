@@ -20,122 +20,78 @@
   <!-- Custom CSS -->
   <link rel="stylesheet" href="css/style.css?v=chat-ui-polish-5">
 
-  <!-- CSS rieng cho trang lich trinh -->
-  <link
-    rel="stylesheet"
-    href="css/itinerary.css?v=integration-1"
-  >
-
   <title>Lịch trình của tôi | DaNang Guide</title>
 </head>
 
 <body>
 
-  <!-- Thanh dieu huong -->
+  <!-- Thanh điều hướng -->
   <div id="site-nav"></div>
 
-  <!-- Noi dung chinh -->
-  <main class="container page itinerary-page">
+  <!-- Nội dung chính -->
+  <main class="container page">
 
-    <!-- TIEU DE -->
-    <div class="section-head itinerary-header">
+    <!-- Tiêu đề trang -->
+    <div class="section-head">
 
       <div>
-        <div class="eyebrow">TRIP PLANNER</div>
+        <div class="eyebrow">Trip planner</div>
 
-        <h1>Lịch trình của tôi</h1>
+        <h1 class="mb-1">
+          Lịch trình của tôi
+        </h1>
 
-        <p class="muted">
-          Quản lý và theo dõi chuyến đi Đà Nẵng.
+        <p class="muted mb-0">
+          Lịch trình AI đã lưu và các hoạt động trong từng ngày.
         </p>
       </div>
 
+      <!-- Số lượng lịch trình -->
       <span class="tag" id="itinerary-count">
         0 lịch trình
       </span>
 
     </div>
 
-    <!-- Thong bao -->
+    <!-- Thông báo -->
     <div id="message"></div>
 
-    <!-- BO CUC HAI COT -->
-    <div class="itinerary-layout">
+    <!-- Danh sách lịch trình -->
+    <section class="card-soft p-4">
 
-      <!-- COT TRAI: DANH SACH LICH TRINH -->
-      <section class="itinerary-main">
+      <div id="itinerary-list"></div>
 
-        <div id="itinerary-list"></div>
+      <a
+        href="places.html"
+        class="btn btn-primary mt-3"
+      >
+        + Thêm địa điểm
+      </a>
 
-        <a
-          href="places.html"
-          class="btn btn-primary mt-3"
-        >
-          + Thêm địa điểm
-        </a>
-
-      </section>
-
-      <!-- COT PHAI: TONG QUAN -->
-      <aside class="itinerary-sidebar">
-
-        <div class="itinerary-summary">
-
-          <h2>Thông tin chuyến đi</h2>
-
-          <div class="summary-item">
-            <span>Số địa điểm</span>
-            <strong id="summary-places">
-              0 địa điểm
-            </strong>
-          </div>
-
-          <div class="summary-item">
-            <span>Thời gian</span>
-            <strong id="summary-days">
-              0 ngày
-            </strong>
-          </div>
-
-          <div class="summary-item">
-            <span>Tổng chi phí</span>
-            <strong id="summary-cost">
-              0 ₫
-            </strong>
-          </div>
-
-        </div>
-
-      </aside>
-
-    </div>
+    </section>
 
   </main>
 
-  <!-- Chan trang -->
+  <!-- Chân trang -->
   <div id="site-footer"></div>
 
   <!-- Bootstrap JavaScript -->
-  <script
-    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-  ></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
-  <!-- Cau hinh -->
-  <script src="js/config.js?v=2"></script>
+  <!-- Cấu hình -->
+  <script src="js/config.js?v=hybrid-20261124"></script>
 
-  <!-- Du lieu dia diem -->
+  <!-- Dữ liệu địa điểm -->
   <script src="js/data.js"></script>
 
-  <!-- API cua main -->
-  <script src="js/api.js?v=3"></script>
+  <!-- API -->
+  <script src="js/api.js?v=chat-history-2"></script>
 
-  <!-- Giao dien chung -->
-  <script src="js/common.js?v=chat-ui-polish-5"></script>
+  <!-- Thành phần giao diện chung -->
+  <script src="js/common.js?v=chat-widget-layout-3"></script>
 
-  <!-- Xu ly lich trinh cua main -->
-  <script src="js/itinerary.js?v=integration-confirm-1"></script>
-
-  <!-- OAuth -->
+  <!-- Xử lý lịch trình -->
+  <script src="js/itinerary.js?v=chat-save-1"></script>
   <script src="js/oauth-ui.js"></script>
 
 </body>

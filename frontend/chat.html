@@ -137,6 +137,64 @@
       outline-offset: 2px;
     }
 
+    .dg-chat-history {
+      max-height: 150px;
+      overflow-y: auto;
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid #e1e9e5;
+    }
+
+    .dg-chat-history-item {
+      display: block;
+      width: 100%;
+      margin-bottom: 6px;
+      padding: 8px 10px;
+      overflow: hidden;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: #304a43;
+      font: inherit;
+      font-size: 12px;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .dg-chat-history-item:hover,
+    .dg-chat-history-item[aria-current="true"] {
+      border-color: #b8d8c9;
+      background: #eaf5ef;
+      color: #176b60;
+    }
+
+    .dg-chat-history-new {
+      display: block;
+      width: 100%;
+      margin-bottom: 14px;
+      padding: 9px 10px;
+      border: 1px solid #176b60;
+      border-radius: 7px;
+      background: #176b60;
+      color: #fff;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .dg-chat-history-new:hover {
+      background: #105348;
+    }
+
+    .dg-chat-history-empty {
+      color: #84918d;
+      font-size: 12px;
+    }
+
     .dg-sidebar-note {
       margin-top: 30px;
       padding-top: 20px;
@@ -631,6 +689,16 @@
           Quán ăn gần tôi
         </button>
 
+        <div class="dg-chat-history">
+          <button type="button" class="dg-chat-history-new" id="chat-new">
+            ＋ Cuộc trò chuyện mới
+          </button>
+          <div class="dg-suggestion-title">Lịch sử chat</div>
+          <div id="chat-history-list" aria-live="polite">
+            <span class="dg-chat-history-empty">Đang tải lịch sử...</span>
+          </div>
+        </div>
+
         <p class="dg-sidebar-note">
           Thông tin du lịch mang tính tham khảo.
           Bạn nên xác nhận giờ mở cửa, giá vé
@@ -723,23 +791,23 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
   <!-- CAU HINH -->
-  <script src="js/config.js?v=2"></script>
+  <script src="js/config.js?v=hybrid-20261124"></script>
 
   <!-- DU LIEU DIA DIEM -->
   <script src="js/data.js"></script>
 
   <!-- API WEBSITE -->
-  <script src="js/api.js?v=2"></script>
+  <script src="js/api.js?v=chat-history-2"></script>
 
   <!-- KET NOI CHAT AI THAT -->
-  <script src="js/ai-chat.js?v=chat-ui-polish-5"></script>
+  <script src="js/ai-chat.js?v=chat-history-2"></script>
 
   <!-- CHUC NANG CHUNG -->
-  <script src="js/common.js?v=chat-ui-polish-5"></script>
+  <script src="js/common.js?v=chat-widget-layout-3"></script>
 
   <!-- GIAO DIEN CHAT -->
-  <script src="js/chat.js?v=chat-ui-polish-5"></script>
-  <script src="js/chat-widget.js?v=chat-ui-polish-5"></script>
+  <script src="js/chat.js?v=chat-history-2"></script>
+  <script src="js/chat-widget.js?v=nearby-gps-1"></script>
   <script src="js/oauth-ui.js"></script>
 
   <script>

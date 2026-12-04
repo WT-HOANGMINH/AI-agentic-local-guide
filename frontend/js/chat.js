@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const form = $('#chat-form');
   const input = $('#chat-input');
   const send = $('#send-chat');
+  const historyList = $('#chat-history-list');
 
   if (!messages || !form || !input || !send) {
     return;
@@ -104,33 +105,121 @@ document.addEventListener('DOMContentLoaded', async () => {
     return div;
   }
 
+  function currentSessionId() {
+    try {
+      return sessionStorage.getItem('dg_sid');
+    } catch (error) {
+      console.warn('Không thể đọc phiên chat trong trình duyệt.', error);
+      return null;
+    }
+  }
+
+  function renderHistoryList(conversations) {
+    if (!historyList) return;
+    historyList.replaceChildren();
+
+    if (!conversations.length) {
+      const empty = document.createElement('span');
+      empty.className = 'dg-chat-history-empty';
+      empty.textContent = 'Chưa có hội thoại được lưu.';
+      historyList.appendChild(empty);
+      return;
+    }
+
+    const activeSessionId = currentSessionId();
+    conversations.forEach(conversation => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dg-chat-history-item';
+      button.textContent = conversation.title || 'Cuộc trò chuyện';
+      button.title = button.textContent;
+      button.setAttribute(
+        'aria-current',
+        String(conversation.session_id === activeSessionId)
+      );
+      button.addEventListener('click', async () => {
+        if (isSending) return;
+        try {
+          const history = await API.getChatHistory(conversation.session_id);
+          sessionStorage.setItem('dg_sid', history.session_id);
+          messages.replaceChildren();
+          history.messages.forEach(item => appendMessage(item.role, item.content));
+          if (!history.messages.length) appendMessage('bot', WELCOME);
+          renderHistoryList(conversations);
+        } catch (error) {
+          flash(error.message || 'Không thể tải lịch sử chat.');
+        }
+      });
+      historyList.appendChild(button);
+    });
+  }
+
+  async function refreshHistoryList() {
+    if (!historyList || window.LOCAL_GUIDE_CONFIG?.USE_MOCK) return;
+    try {
+      const result = await API.listChatHistory();
+      renderHistoryList(result.conversations || []);
+    } catch (error) {
+      const status = document.createElement('span');
+      status.className = 'dg-chat-history-empty';
+      status.textContent = error.message || 'Không thể tải lịch sử chat.';
+      historyList.replaceChildren(status);
+    }
+  }
+
+  async function restoreLatestConversation() {
+    if (window.LOCAL_GUIDE_CONFIG?.USE_MOCK) {
+      if (historyList) {
+        historyList.textContent = 'Lịch sử chat cần tài khoản trực tuyến.';
+      }
+      return;
+    }
+    try {
+      const result = await API.listChatHistory();
+      const conversations = result.conversations || [];
+      renderHistoryList(conversations);
+      if (!conversations.length) return;
+
+      const sessionId = currentSessionId();
+      const current = conversations.find(item => item.session_id === sessionId);
+      const selected = current || conversations[0];
+      const history = await API.getChatHistory(selected.session_id);
+      sessionStorage.setItem('dg_sid', history.session_id);
+      messages.replaceChildren();
+      history.messages.forEach(item => appendMessage(item.role, item.content));
+      if (!history.messages.length) appendMessage('bot', WELCOME);
+      renderHistoryList(conversations);
+    } catch (error) {
+      const status = document.createElement('span');
+      status.className = 'dg-chat-history-empty';
+      status.textContent = error.message || 'Không thể tải lịch sử chat.';
+      historyList?.replaceChildren(status);
+    }
+  }
+
   // =====================================
   // LOI CHAO BAN DAU
   // =====================================
 
   appendMessage('bot', WELCOME);
 
-  function resetChat() {
+  function startNewConversation() {
     if (isSending) return;
     messages.replaceChildren();
     try {
       sessionStorage.removeItem('dg_sid');
     } catch (error) {
-      console.warn('Không thể đặt lại phiên chat trong trình duyệt.', error);
+      console.warn('Không thể tạo phiên chat mới trong trình duyệt.', error);
     }
+    input.value = '';
     appendMessage('bot', WELCOME);
+    historyList?.querySelectorAll('.dg-chat-history-item').forEach(button => {
+      button.setAttribute('aria-current', 'false');
+    });
+    input.focus();
   }
 
-  const topbar = document.querySelector('.dg-chat-topbar');
-  if (topbar) {
-    const clearButton = document.createElement('button');
-    clearButton.type = 'button';
-    clearButton.textContent = 'Xóa hội thoại';
-    clearButton.className = 'btn btn-sm btn-outline-secondary';
-    clearButton.style.marginLeft = 'auto';
-    clearButton.addEventListener('click', resetChat);
-    topbar.appendChild(clearButton);
-  }
+  $('#chat-new')?.addEventListener('click', startNewConversation);
 
   // =====================================
   // GUI CAU HOI DEN CHAT AI
@@ -334,9 +423,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (waiting.parentNode) waiting.remove();
       textEl.classList.remove('dg-streaming-text');
-      textEl.textContent =
-        'Không thể kết nối Chat AI: ' +
-        (error.message || 'Có lỗi xảy ra.');
+      textEl.textContent = typeof error.code === 'string' &&
+        error.code.startsWith('LOCATION_')
+        ? error.message
+        : 'Không thể kết nối Chat AI: ' +
+          (error.message || 'Có lỗi xảy ra.');
 
     } finally {
 
@@ -356,6 +447,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       messages.scrollTop = messages.scrollHeight;
 
       input.focus();
+      await refreshHistoryList();
     }
   }
 
@@ -382,5 +474,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
   });
+
+  void restoreLatestConversation();
 
 });

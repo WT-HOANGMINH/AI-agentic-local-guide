@@ -48,6 +48,8 @@
 .dgfw-launcher:focus-visible,
 .dgfw-close:focus-visible,
 .dgfw-expand:focus-visible,
+.dgfw-new-chat:focus-visible,
+.dgfw-history-item:focus-visible,
 .dgfw-form button:focus-visible {
   outline: 3px solid #f9c74f;
   outline-offset: 3px;
@@ -116,13 +118,13 @@
 .dgfw-panel {
   position: fixed;
   right: 25px;
-  bottom: 107px;
+  bottom: 24px;
   z-index: 1502;
 
-  width: min(390px, calc(100vw - 24px));
-  height: min(570px, calc(100dvh - 135px));
-  min-width: min(300px, calc(100vw - 24px));
-  min-height: 320px;
+  width: min(850px, calc(100vw - 32px));
+  height: min(680px, calc(100dvh - 32px));
+  min-width: min(360px, calc(100vw - 16px));
+  min-height: min(400px, calc(100dvh - 32px));
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   resize: both;
@@ -208,11 +210,98 @@
   font-size: 18px;
 }
 
+.dgfw-conversation-tools {
+  display: flex;
+  flex: 0 0 245px;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 13px;
+  border-right: 1px solid #e6eeea;
+  background: #fff;
+}
+
+.dgfw-new-chat {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #e8f5f1;
+  color: #176b60;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dgfw-new-chat:hover {
+  background: #d9eee8;
+}
+
+.dgfw-history-title {
+  margin: 16px 0 7px;
+  color: #50665f;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dgfw-history-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dgfw-history-item {
+  width: 100%;
+  overflow: hidden;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #334a43;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dgfw-history-item:hover,
+.dgfw-history-item[aria-current="true"] {
+  border-color: #d7ebe4;
+  background: #f2f8f6;
+  color: #105348;
+}
+
+.dgfw-history-empty {
+  padding: 8px 2px;
+  color: #73847e;
+  font-size: 12px;
+}
+
+.dgfw-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.dgfw-chat-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .dgfw-panel.dgfw-expanded {
-  width: min(920px, calc(100vw - 32px));
-  height: min(850px, calc(100dvh - 32px));
-  min-width: min(360px, calc(100vw - 32px));
-  min-height: min(480px, calc(100dvh - 32px));
+  width: min(1120px, calc(100vw - 16px));
+  height: min(880px, calc(100dvh - 16px));
+  min-width: min(380px, calc(100vw - 16px));
+  min-height: min(440px, calc(100dvh - 16px));
 }
 
 .dgfw-messages {
@@ -226,6 +315,79 @@
 
   padding: 20px 15px;
   background: #f7faf9;
+}
+
+.dgfw-messages > .dg-steps,
+.dgfw-messages > .dg-steps-done {
+  align-self: flex-start;
+  width: min(94%, 560px);
+  margin: 0;
+  padding: 13px 15px;
+  border: 1px solid #e1ece7;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgba(21, 56, 50, 0.06);
+}
+
+.dgfw-messages > .dg-steps {
+  border-left: 3px solid #219b87;
+}
+
+.dgfw-messages .dg-status {
+  margin: 0 0 8px;
+  color: #176b60;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.dgfw-messages .dg-status:not([hidden])::before {
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid #cde7df;
+  border-top-color: #176b60;
+  background: transparent;
+  vertical-align: -3px;
+  animation: dgfw-spin 0.8s linear infinite;
+}
+
+.dgfw-messages .dg-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  color: #62746e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dgfw-messages .dg-step.active {
+  color: #176b60;
+  font-weight: 600;
+}
+
+.dgfw-messages .dg-step.active::before {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+}
+
+.dgfw-messages .dg-step.done::before {
+  flex: 0 0 12px;
+  color: #1b9b76;
+}
+
+.dgfw-messages > .dg-steps-done {
+  padding: 10px 13px;
+  border-color: transparent;
+  background: #f0f7f4;
+  box-shadow: none;
+}
+
+.dgfw-messages > .dg-steps-done .dg-completed-steps {
+  margin: 0;
 }
 
 .dgfw-message {
@@ -317,6 +479,10 @@
 
 @keyframes dgfw-blink {
   50% { opacity: 0; }
+}
+
+@keyframes dgfw-spin {
+  to { transform: rotate(360deg); }
 }
 
 .dgfw-response-suggestions {
@@ -595,18 +761,38 @@
   }
 
   .dgfw-panel {
-    right: 10px;
-    bottom: 85px;
-    width: calc(100vw - 20px);
-    height: min(600px, calc(100dvh - 105px));
+    right: 8px;
+    bottom: 12px;
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 24px);
     min-width: 0;
     min-height: 0;
     resize: none;
   }
 
+  .dgfw-body {
+    flex-direction: column;
+  }
+
+  .dgfw-conversation-tools {
+    flex: 0 0 145px;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid #e6eeea;
+  }
+
+  .dgfw-history-title {
+    margin: 9px 0 4px;
+  }
+
+  .dgfw-history-list {
+    flex: 1;
+    max-height: 75px;
+  }
+
   .dgfw-panel.dgfw-expanded {
-    width: calc(100vw - 16px);
-    height: calc(100dvh - 16px);
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
     min-width: 0;
     min-height: 0;
     resize: none;
@@ -665,7 +851,7 @@
 
 /* Khung chat hien phia tren robot */
 .dgfw-panel {
-  bottom: 120px;
+  bottom: 24px;
 }
 
 /* Tuong thich dien thoai */
@@ -678,7 +864,7 @@
   }
 
   .dgfw-panel {
-    bottom: 95px;
+    bottom: 12px;
   }
 }
 
@@ -689,7 +875,8 @@
   }
 
   .dgfw-progress:not(:empty)::before,
-  .dgfw-answer-streaming::after {
+  .dgfw-answer-streaming::after,
+  .dgfw-messages .dg-status:not([hidden])::before {
     animation: none;
   }
 }

@@ -1,5 +1,6 @@
 
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
@@ -16,6 +17,9 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     ""
 ).strip()
+DEFAULT_SQLITE_URL = (
+    f"sqlite:///{(Path(__file__).resolve().parent.parent / 'local_guide.db').as_posix()}"
+)
 
 
 def normalize_url(url):
@@ -98,7 +102,7 @@ else:
 
     # Local: dung SQLite neu chua cau hinh DB
     if not DATABASE_URL:
-        DATABASE_URL = "sqlite:///./local_guide.db"
+        DATABASE_URL = DEFAULT_SQLITE_URL
 
     DATABASE_URL = normalize_url(
         DATABASE_URL
@@ -119,7 +123,7 @@ else:
             type(error).__name__
         )
 
-        DATABASE_URL = "sqlite:///./local_guide.db"
+        DATABASE_URL = DEFAULT_SQLITE_URL
 
         engine = connect_database(
             DATABASE_URL
