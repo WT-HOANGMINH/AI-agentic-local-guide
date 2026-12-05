@@ -163,10 +163,17 @@ GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/auth/google/callback
 FACEBOOK_APP_ID=
 FACEBOOK_APP_SECRET=
 FACEBOOK_REDIRECT_URI=http://127.0.0.1:8000/auth/facebook/callback
-FRONTEND_URL=http://127.0.0.1:5500
+FRONTEND_URL=http://127.0.0.1:8000
+PUBLIC_ORIGIN=http://127.0.0.1:8000
 ```
 
-Đăng ký đúng từng callback URL ở trang cấu hình của nhà cung cấp. Trên môi trường deploy, thay các URL localhost bằng URL HTTPS thực tế; `FRONTEND_URL` chỉ là origin, không kèm đường dẫn. Giữ các secret trong biến môi trường, không đưa vào frontend hay commit vào Git. Nếu thiếu cấu hình, endpoint OAuth sẽ báo lỗi cấu hình rõ ràng thay vì giả lập đăng nhập.
+Để kiểm thử local, mở `http://127.0.0.1:8000/app/login.html`. Dùng cùng một hostname cho trang, API và callback. Đăng ký callback chính xác trên Google Cloud và Meta. Nếu Meta yêu cầu HTTPS cho ứng dụng thử nghiệm, dùng một origin HTTPS dành riêng cho kiểm thử và đăng ký callback cùng origin đó.
+
+Trên Render, đặt `APP_ENV=production`, giữ `SECRET_KEY` mạnh và cấu hình `DATABASE_URL` của PostgreSQL. Đặt cả `FRONTEND_URL` và `PUBLIC_ORIGIN` thành origin HTTPS của dịch vụ. Hai biến `GOOGLE_REDIRECT_URI` và `FACEBOOK_REDIRECT_URI` phải chứa URL HTTPS đầy đủ, kết thúc tương ứng bằng `/auth/google/callback` và `/auth/facebook/callback`. Điền client ID và secret của mỗi nhà cung cấp trong Render Environment. Giữ các secret ngoài Git.
+
+Người đã có tài khoản DaNangGuide đăng nhập bằng phương thức hiện tại, bấm tên tài khoản trên thanh điều hướng rồi chọn liên kết Google hoặc Facebook. OAuth nhận diện các lượt đăng nhập sau bằng ID đã xác minh của nhà cung cấp. Nếu tài khoản cũ chỉ dùng đăng nhập mạng xã hội, hãy liên kết khi vẫn còn phiên hợp lệ hoặc dùng quy trình xác minh quyền sở hữu với quản trị viên.
+
+Khi triển khai lần đầu, FastAPI dùng cơ chế khởi động hiện có để tạo bảng `oauth_identities`. Bảng mới lưu liên kết đến `users`; không cần điền dữ liệu cũ theo email hoặc ghi đè tài khoản đã có. Xác nhận bản sao lưu và quyền tạo bảng của tài khoản PostgreSQL trước khi triển khai. Nếu cần rollback ứng dụng, giữ nguyên bảng liên kết và không khôi phục các secret đã lộ.
 
 ---
 

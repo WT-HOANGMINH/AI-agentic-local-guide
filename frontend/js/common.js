@@ -277,14 +277,19 @@ function renderNav() {
     </nav>
   `;
 
+  renderAccountActions();
+}
+
+function renderAccountActions() {
   const actions = $('#account-actions');
+  if (!actions) return;
 
   if (API.isLogged()) {
 
     actions.innerHTML = `
-      <span class="account-greeting">
+      <a class="account-greeting" href="login.html?link=1" title="Liên kết đăng nhập Google hoặc Facebook">
         Xin chào, ${esc(API.user()?.name || 'bạn')}
-      </span>
+      </a>
 
       <button
         class="btn btn-outline-primary"
@@ -295,7 +300,16 @@ function renderNav() {
       </button>
     `;
 
-    $('#logout').onclick = () => API.logout();
+    $('#logout').onclick = async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await API.logout();
+      } catch (error) {
+        alert(error.message || 'Không thể đăng xuất. Vui lòng thử lại.');
+        button.disabled = false;
+      }
+    };
 
   } else {
 
@@ -879,6 +893,10 @@ async function wirePlaceActions(container) {
 document.addEventListener('DOMContentLoaded', () => {
   renderNav();
   renderFooter();
+  API.sessionReady = API.getProfile().catch(() => null).then(user => {
+    renderAccountActions();
+    return user;
+  });
 
   if (!location.pathname.endsWith('/chat.html')) {
     const loadScript = (src) => new Promise((resolve, reject) => {

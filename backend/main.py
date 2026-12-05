@@ -95,7 +95,7 @@ async def csrf_origin_guard(request: Request, call_next):
 
     if request.method in unsafe_methods and session_cookie:
 
-        app_env = os.getenv("APP_ENV", "development").lower()
+        app_env = os.getenv("APP_ENV", "development").strip().lower()
 
         if app_env == "production":
             allowed_origins = _configured_https_origins()
@@ -220,7 +220,7 @@ async def global_unhandled_exception_handler(
 # CORS Configuration
 # ==============================================================
 
-cors_origins = [
+_LOCAL_CORS_ORIGINS = [
     "http://127.0.0.1:5500",
     "http://localhost:5500",
     "http://127.0.0.1:8000",
@@ -232,14 +232,20 @@ cors_origins = [
     "http://127.0.0.1:8080",
     "http://localhost:8080",
 ]
-cors_origins.extend(sorted(_configured_https_origins() - set(cors_origins)))
+
+
+def _cors_options():
+    origins = _configured_https_origins()
+    if os.getenv("APP_ENV", "development").strip().lower() == "production":
+        return {"allow_origins": sorted(origins), "allow_origin_regex": None}
+    return {
+        "allow_origins": sorted(origins.union(_LOCAL_CORS_ORIGINS)),
+        "allow_origin_regex": r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+    }
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_origin_regex=(
-        r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
-    ),
+    **_cors_options(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

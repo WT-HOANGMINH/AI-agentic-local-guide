@@ -318,7 +318,10 @@ def test_production_oauth_session_cookie_supports_cross_site_frontend(monkeypatc
     user = SimpleNamespace(id=1, username="oauth-user", role="user")
     response = auth._oauth_session_response(user, "google")
 
-    session_cookie = response.headers["set-cookie"].lower()
+    session_cookie = next(
+        value.lower() for value in response.headers.getlist("set-cookie")
+        if value.startswith(f"{auth.SESSION_COOKIE}=")
+    )
     assert "samesite=none" in session_cookie
     assert "secure" in session_cookie
     assert "httponly" in session_cookie
@@ -350,3 +353,39 @@ def test_facebook_oauth_url_uses_state_cookie(monkeypatch):
     )
     assert "facebook_oauth_state=" in response.headers["set-cookie"]
     assert "state=" in response.json()["auth_url"]
+
+
+def test_oauth_link_cors_allows_local_frontend_credentials():
+    origin = "http://127.0.0.1:5500"
+    response = TestClient(app).options(
+        "/auth/google/link",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-allow-credentials"] == "true"
+
+
+def test_oauth_link_with_session_cookie_is_subject_to_csrf():
+    client = TestClient(app)
+    client.cookies.set(auth.SESSION_COOKIE, "test-session")
+    response = client.post("/auth/google/link", headers={"Origin": "https://untrusted.example"})
+    assert response.status_code == 403
+    assert "auth_url" not in response.json()
+
+
+def test_production_cors_does_not_implicitly_trust_localhost(monkeypatch):
+    from backend.main import _cors_options
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("FRONTEND_URL", "https://guide.example")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://api.example")
+    monkeypatch.delenv("APP_URL", raising=False)
+    monkeypatch.delenv("API_BASE_URL", raising=False)
+    settings = _cors_options()
+    assert settings["allow_origins"] == ["https://api.example", "https://guide.example"]
+    assert settings["allow_origin_regex"] is None

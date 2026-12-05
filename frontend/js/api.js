@@ -8,7 +8,7 @@
 
 const CFG = window.LOCAL_GUIDE_CONFIG || {
   USE_MOCK: false,
-  API_BASE: 'http://127.0.0.1:8000',
+  API_BASE: window.location.origin,
   TOKEN_KEY: 'localguide_token'
 };
 
@@ -446,7 +446,12 @@ const API = {
   // ĐĂNG XUẤT
   // ==============================
 
-  logout() {
+  async logout() {
+    if (!CFG.USE_MOCK) {
+      await this.request('/auth/logout', { method: 'POST' });
+    }
+
+    this._cookieAuthenticated = false;
     localStorage.removeItem(
       CFG.TOKEN_KEY
     );
@@ -498,12 +503,14 @@ async getProfile() {
   }
 
   try {
-    const result = await this.request(
-      '/auth/me',
-      {
-        auth: true
-      }
-    );
+    const query = new URLSearchParams(location.search);
+    const oauthReturn = query.get('auth') === 'success' && query.get('result') !== 'linked';
+    let result;
+    if (oauthReturn) {
+      result = await this.request('/auth/me').catch(() => null);
+      if (result?.id) localStorage.removeItem(CFG.TOKEN_KEY);
+    }
+    result ||= await this.request('/auth/me', { auth: true });
 
     // Backend da xac thuc phien dang nhap
     this._cookieAuthenticated = true;

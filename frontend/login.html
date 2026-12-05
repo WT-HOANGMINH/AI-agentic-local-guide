@@ -98,7 +98,7 @@
           Chào mừng trở lại
         </div>
 
-        <h1 class="h2 mb-3">
+        <h1 class="h2 mb-3" id="auth-heading">
           Đăng nhập
         </h1>
 
@@ -170,6 +170,7 @@
             type="button"
             class="social-login google-login"
             id="google-login"
+            data-oauth-provider="google"
           >
 
             <img
@@ -178,7 +179,7 @@
               alt=""
             >
 
-            Tiếp tục với Google
+            <span data-oauth-label>Tiếp tục với Google</span>
 
           </button>
 
@@ -187,6 +188,7 @@
             type="button"
             class="social-login facebook-login"
             id="facebook-login"
+            data-oauth-provider="facebook"
           >
 
             <span
@@ -196,14 +198,14 @@
               f
             </span>
 
-            Tiếp tục với Facebook
+            <span data-oauth-label>Tiếp tục với Facebook</span>
 
           </button>
 
         </div>
 
         <!-- DANG KY -->
-        <p class="mt-4 mb-0 text-center muted">
+        <p class="mt-4 mb-0 text-center muted" data-hide-when-linking>
 
           Chưa có tài khoản?
 
@@ -213,8 +215,8 @@
 
         </p>
 
-        <p class="small muted mt-3 text-center">
-          Đăng nhập với Google hoặc bằng email và mật khẩu.
+        <p class="small muted mt-3 text-center" data-hide-when-linking>
+          Đăng nhập với Google, Facebook hoặc bằng email và mật khẩu.
         </p>
 
       </div>
@@ -234,127 +236,7 @@
   <script src="js/data.js"></script>
   <script src="js/api.js?v=chat-history-2"></script>
   <script src="js/common.js?v=chat-widget-layout-3"></script>
-  <script src="js/auth.js"></script>
-
-  <script>
-    // =====================================
-    // CAU HINH BACKEND
-    // =====================================
-
-    const BACKEND_URL =
-      window.LOCAL_GUIDE_CONFIG.API_BASE;
-
-    const messageBox =
-      document.getElementById("message");
-
-    const googleButton =
-      document.getElementById("google-login");
-
-    const facebookButton =
-      document.getElementById("facebook-login");
-
-
-    // =====================================
-    // HIEN THI THONG BAO
-    // =====================================
-
-    function showMessage(text, type = "info") {
-
-      messageBox.className =
-        `alert alert-${type} mt-3`;
-
-      messageBox.textContent = text;
-    }
-
-
-    async function startSocialLogin(provider, button, allowedPrefix) {
-      button.disabled = true;
-      showMessage(`Đang kết nối đến ${provider}...`, "info");
-
-      try {
-        const response = await fetch(
-          `${BACKEND_URL}/auth/${provider}/url`,
-          {
-            method: "GET",
-            credentials: "include",
-            cache: "no-store",
-            headers: { Accept: "application/json" }
-          }
-        );
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(
-            data.detail ||
-            data.error ||
-            `Không thể bắt đầu đăng nhập ${provider} (HTTP ${response.status}).`
-          );
-        }
-
-        if (
-          typeof data.auth_url !== "string" ||
-          !data.auth_url.startsWith(allowedPrefix)
-        ) {
-          throw new Error(`Đường dẫn OAuth ${provider} không hợp lệ.`);
-        }
-
-        window.location.assign(data.auth_url);
-      } catch (error) {
-        console.error(`${provider} login error:`, error);
-        showMessage(
-          error.message || `Không thể đăng nhập bằng ${provider}.`,
-          "danger"
-        );
-        button.disabled = false;
-      }
-    }
-
-    googleButton.addEventListener("click", () => {
-      startSocialLogin(
-        "google",
-        googleButton,
-        "https://accounts.google.com/"
-      );
-    });
-
-    facebookButton.addEventListener("click", () => {
-      startSocialLogin(
-        "facebook",
-        facebookButton,
-        "https://www.facebook.com/"
-      );
-    });
-
-
-    // =====================================
-    // THONG BAO LOI OAUTH NEU CO
-    // =====================================
-
-    // Backend xử lý callback và lưu cookie HttpOnly.
-    // Trang login khong nhan JWT qua URL nua.
-
-    const params = new URLSearchParams(window.location.search);
-
-    if (
-      params.get("auth") === "error" ||
-      params.get("oauth") === "error"
-    ) {
-      showMessage(
-        `Đăng nhập ${params.get("provider") || "mạng xã hội"} không thành công. Vui lòng thử lại hoặc kiểm tra cấu hình OAuth.`,
-        "danger"
-      );
-
-      params.delete("auth");
-      params.delete("oauth");
-      params.delete("provider");
-      window.history.replaceState(
-        {},
-        "",
-        window.location.pathname + (params.toString() ? `?${params}` : "")
-      );
-    }
-
-  </script>
+  <script src="js/auth.js?v=oauth-code-flow"></script>
 
 </body>
 </html>
