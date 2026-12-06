@@ -71,6 +71,16 @@ def connect_database(url):
     return db_engine
 
 
+def connect_local_database(url):
+    resolved_url = normalize_url(url) if url else DEFAULT_SQLITE_URL
+    db_engine = connect_database(resolved_url)
+    if url:
+        print("[Database] Local database connected")
+    else:
+        print("[Database] Local SQLite activated")
+    return resolved_url, db_engine
+
+
 if APP_ENV == "production":
 
     if not DATABASE_URL:
@@ -99,39 +109,7 @@ if APP_ENV == "production":
     )
 
 else:
-
-    # Local: dung SQLite neu chua cau hinh DB
-    if not DATABASE_URL:
-        DATABASE_URL = DEFAULT_SQLITE_URL
-
-    DATABASE_URL = normalize_url(
-        DATABASE_URL
-    )
-
-    try:
-        engine = connect_database(
-            DATABASE_URL
-        )
-
-        print(
-            "[Database] Local database connected"
-        )
-
-    except Exception as error:
-        print(
-            "[Database] Local connection failed:",
-            type(error).__name__
-        )
-
-        DATABASE_URL = DEFAULT_SQLITE_URL
-
-        engine = connect_database(
-            DATABASE_URL
-        )
-
-        print(
-            "[Database] Local SQLite activated"
-        )
+    DATABASE_URL, engine = connect_local_database(DATABASE_URL)
 
 
 SessionLocal = sessionmaker(

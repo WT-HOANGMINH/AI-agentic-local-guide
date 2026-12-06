@@ -27,6 +27,7 @@ from backend.schemas.itinerary import (
     ItineraryResponse,
     ItineraryUpdate,
 )
+from backend.services.place_repo import in_danang_filter
 
 router = APIRouter(
     prefix="/itineraries",
@@ -182,13 +183,26 @@ def generate_smart_itinerary(
     db.flush()
 
     # Lấy danh sách địa điểm theo các nhóm
-    attractions = db.query(Place).filter(Place.is_active == True, Place.category == "tourist_attraction").all()
-    restaurants = db.query(Place).filter(Place.is_active == True, Place.category == "restaurant").all()
-    cafes = db.query(Place).filter(Place.is_active == True, Place.category == "cafe").all()
-    others = db.query(Place).filter(Place.is_active == True, ~Place.category.in_(["tourist_attraction", "restaurant", "cafe"])).all()
+    active_danang = (Place.is_active.is_(True), in_danang_filter(Place))
+    attractions = db.query(Place).filter(
+        *active_danang,
+        Place.category == "tourist_attraction",
+    ).all()
+    restaurants = db.query(Place).filter(
+        *active_danang,
+        Place.category == "restaurant",
+    ).all()
+    cafes = db.query(Place).filter(
+        *active_danang,
+        Place.category == "cafe",
+    ).all()
+    others = db.query(Place).filter(
+        *active_danang,
+        ~Place.category.in_(["tourist_attraction", "restaurant", "cafe"]),
+    ).all()
 
     # Fallback nếu thiếu dữ liệu
-    all_places = db.query(Place).filter(Place.is_active == True).all()
+    all_places = db.query(Place).filter(*active_danang).all()
 
     if forecast and not forecast.get("is_stale"):
         forecast_dates = {row.get("date") for row in forecast.get("daily", [])}
@@ -609,7 +623,11 @@ def replace_itinerary_items(
     place_ids = {item.place_id for item in data.items if item.place_id is not None}
     places = {
         place.id: place
-        for place in db.query(Place).filter(Place.id.in_(place_ids)).all()
+        for place in db.query(Place).filter(
+            Place.id.in_(place_ids),
+            Place.is_active.is_(True),
+            in_danang_filter(Place),
+        ).all()
     } if place_ids else {}
     if place_ids - places.keys():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Địa điểm không tồn tại")

@@ -27,6 +27,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import or_
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
 from backend.auth_utils import get_current_user, get_optional_current_user
@@ -135,6 +136,46 @@ def _clean_message(message: str) -> str:
     if not value:
         raise HTTPException(status_code=400, detail="Vui lòng nhập câu hỏi.")
     return value
+
+
+def _count_question_kind(message: str) -> str | None:
+    cue = strip_accents(message)
+    if not re.search(
+        r"\b(?:bao nhieu|so luong|tong so|how many|total|count|dem duoc)\b",
+        cue,
+    ):
+        return None
+    if re.search(r"\b(?:nha hang|quan an|restaurant|restaurants)\b", cue):
+        return "restaurants"
+    if re.search(
+        r"\b(?:diem tham quan|dia diem tham quan|danh lam|attraction|attractions)\b",
+        cue,
+    ):
+        return "attractions"
+    if re.search(r"\b(?:quan ca phe|cafe|coffee shop|cafes)\b", cue):
+        return "cafes"
+    return "all"
+
+
+def _count_question_district(message: str) -> str | None:
+    cue = strip_accents(message)
+    districts = (
+        ("ngu hanh son", "Ngũ Hành Sơn"),
+        ("thanh khe", "Thanh Khê"),
+        ("lien chieu", "Liên Chiểu"),
+        ("son tra", "Sơn Trà"),
+        ("hai chau", "Hải Châu"),
+        ("cam le", "Cẩm Lệ"),
+        ("hoa vang", "Hòa Vang"),
+    )
+    for normalized, district in districts:
+        if re.search(rf"\b{re.escape(normalized)}\b", cue):
+            return district
+    return None
+
+
+def _count_requests_danang_scope(message: str) -> bool:
+    return bool(re.search(r"\bda nang\b", strip_accents(message)))
 
 
 async def _compute_request(message, state, latitude, longitude, choice):
@@ -403,6 +444,130 @@ def _compute(
     """
     if latitude is not None and longitude is not None:
         state.pos = (latitude, longitude)
+
+    count_kind = _count_question_kind(message)
+    if count_kind:
+        db = SessionLocal()
+        try:
+            from backend.models.place import Place, PlacePrice
+
+            categories = {
+                "restaurants": {"restaurant"},
+                "attractions": {"tourist_attraction"},
+                "cafes": {"cafe"},
+            }.get(count_kind)
+
+            active_query = db.query(Place).filter(Place.is_active.is_(True))
+            danang_query = dialogue.place_repo.active_danang_query(db)
+            if categories:
+                active_query = active_query.filter(Place.category.in_(categories))
+                danang_query = danang_query.filter(Place.category.in_(categories))
+
+            district = _count_question_district(message)
+            if district:
+                district_filters = [
+                    Place.address.ilike(f"%{district}%")
+                ]
+                if district == "Sơn Trà":
+                    district_filters.append(
+                        Place.zone.in_(("son_tra", "son_tra_ban_dao"))
+                    )
+                danang_query = danang_query.filter(or_(*district_filters))
+                count = danang_query.count()
+                total_count = active_count = danang_count = valid_coordinates = places_with_prices = None
+            elif count_kind != "all":
+                total_count = active_query.count()
+                danang_count = danang_query.count()
+                active_count = valid_coordinates = places_with_prices = None
+                count = (
+                    danang_count
+                    if _count_requests_danang_scope(message)
+                    else total_count
+                )
+            else:
+                total_count = db.query(Place.id).count()
+                active_count = db.query(Place.id).filter(
+                    Place.is_active.is_(True)
+                ).count()
+                danang_count = danang_query.count()
+                valid_coordinates = db.query(Place.id).filter(
+                    Place.latitude.between(-90, 90),
+                    Place.longitude.between(-180, 180),
+                ).count()
+                places_with_prices = (
+                    db.query(Place.id)
+                    .join(PlacePrice, PlacePrice.place_id == Place.id)
+                    .distinct()
+                    .count()
+                )
+                count = total_count
+            database = db.get_bind().dialect.name
+        except Exception:
+            logger.exception("AI Guide database count failed")
+            raise
+        finally:
+            db.close()
+
+        label_vi, label_en = {
+            "restaurants": ("nhà hàng", "restaurants"),
+            "attractions": ("điểm tham quan", "attractions"),
+            "cafes": ("quán cà phê", "cafes"),
+            "all": ("địa điểm", "places"),
+        }[count_kind]
+        language = nlg.detect_lang(message, state.lang)
+        if district:
+            text = (
+                f"Có {count} {label_vi} đang hoạt động tại {district}."
+                if language == "vi" else
+                f"There are {count} active {label_en} in {district}."
+            )
+            steps = [f"Đã đếm trực tiếp các bản ghi đang hoạt động tại quận {district}."]
+        elif count_kind != "all" and _count_requests_danang_scope(message):
+            text = (
+                f"Theo database {database}, hiện có {count} {label_vi} đang hoạt động "
+                "trong phạm vi Đà Nẵng."
+                if language == "vi" else
+                f"The {database} database currently has {count} active {label_en} "
+                "within Da Nang."
+            )
+            steps = ["Đã đếm trực tiếp các bản ghi đang hoạt động trong phạm vi Đà Nẵng."]
+        elif count_kind != "all":
+            text = (
+                f"Theo database {database}, hiện có {total_count} {label_vi} đang hoạt động "
+                f"tổng cộng; trong phạm vi Đà Nẵng có {danang_count}."
+                if language == "vi" else
+                f"The {database} database currently has {total_count} active {label_en} "
+                f"in total; {danang_count} are within Da Nang."
+            )
+            steps = ["Đã đếm trực tiếp các bản ghi đang hoạt động trong database."]
+        else:
+            text = (
+                f"Theo database {database}, hiện có {total_count} địa điểm tổng cộng: "
+                f"{active_count} đang hoạt động, {total_count - active_count} không hoạt động. "
+                f"Trong phạm vi Đà Nẵng có {danang_count} địa điểm đang hoạt động. "
+                f"Toàn database có {valid_coordinates} địa điểm có tọa độ hợp lệ "
+                f"và {places_with_prices} địa điểm có bản ghi giá."
+                if language == "vi" else
+                f"The {database} database has {total_count} places: {active_count} active "
+                f"and {total_count - active_count} inactive. {danang_count} active places "
+                f"are within Da Nang. The database has {valid_coordinates} places with "
+                f"valid coordinates and {places_with_prices} with price records."
+            )
+            steps = [
+                "Đã đếm tổng số địa điểm trong database.",
+                "Đã thống kê trạng thái, phạm vi Đà Nẵng, tọa độ và bản ghi giá.",
+            ]
+        return {
+            "text": text,
+            "steps": steps,
+            "suggestions": [],
+            "links": [],
+            "status": "completed",
+            "intent": "data_count",
+            "confidence": 1.0,
+            "router": "database",
+            "_skip_llm": True,
+        }
 
     intent, confidence, router_source = _route(message, state)
 

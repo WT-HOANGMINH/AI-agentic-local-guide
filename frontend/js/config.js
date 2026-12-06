@@ -3,10 +3,15 @@
   const hostname = window.location.hostname;
   const localHosts = new Set(["localhost", "127.0.0.1"]);
   const isLocalBrowser = localHosts.has(hostname) && window.location.port !== "8000";
+  const productionApiHosts = {
+    "danang-guide.onrender.com": "https://ai-agentic-local-guide-3.onrender.com",
+  };
   const apiBase = String(
     window.LOCAL_GUIDE_API_BASE ||
     existing.API_BASE ||
-    (isLocalBrowser ? `http://${hostname}:8000` : window.location.origin)
+    (isLocalBrowser
+      ? `http://${hostname}:8000`
+      : productionApiHosts[hostname] || window.location.origin)
   ).replace(/\/+$/, "");
 
   window.LOCAL_GUIDE_CONFIG = {

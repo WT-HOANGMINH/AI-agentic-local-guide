@@ -209,11 +209,24 @@ def _forced_places(places, folded):
 # ---------------------------------------------------------------
 def build_itinerary(db: Session, message: str, vi: bool = True, lat=None, lng=None) -> str:
     folded = fold(message)
+    if re.search(r"\b(hoi an|quang nam|my son)\b", folded):
+        return (
+            "Trợ lý hiện chỉ lập lịch bằng POI ở Đà Nẵng; "
+            "dữ liệu Hội An/Quảng Nam nằm ngoài phạm vi hỗ trợ."
+            if vi else
+            "The assistant currently builds itineraries from Da Nang POIs only; "
+            "Hoi An/Quang Nam are outside the supported data scope."
+        )
 
     m = re.search(r"(\d)\s*(?:ngay|day)", folded)
     days = min(max(int(m.group(1)), 1), 7) if m else 1
 
-    places = db.query(Place).filter(Place.is_active == True).all()  # noqa: E712
+    from backend.services.place_repo import in_danang_filter
+
+    places = db.query(Place).filter(
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
+    ).all()
     if not places:
         return "Chưa có dữ liệu địa điểm. Hãy chạy: python -X utf8 -m backend.seed_places"
 
@@ -326,8 +339,12 @@ def build_itinerary(db: Session, message: str, vi: bool = True, lat=None, lng=No
 # ---------------------------------------------------------------
 def nearby(db: Session, category: str, lat: float, lng: float, vi: bool = True,
            limit: int = 5, radius: float = 6.0) -> str:
+    from backend.services.place_repo import in_danang_filter
+
     rows = db.query(Place).filter(
-        Place.is_active == True, Place.category == category  # noqa: E712
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
+        Place.category == category,
     ).all()
 
     cand = []

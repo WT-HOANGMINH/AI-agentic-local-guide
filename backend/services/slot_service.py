@@ -93,6 +93,22 @@ AREA_ALIASES = {
     "hoi_an": ("hoi an", "pho co hoi an"),
     "hoa_vang": ("hoa vang", "hoa phu"),
 }
+EXPLICIT_BUDGET_RE = re.compile(
+    r"\b(?:duoi|nho hon|toi da|khong qua|under|below|up to|less than|ngan sach|budget|tam|khoang)\b"
+    r".{0,20}?\d+(?:[.,]\d+)*(?:\s*(?:k|nghin|ngan|trieu|tr|usd|vnd|dong|d))?\b"
+)
+BUDGET_AMOUNT_RE = re.compile(
+    r"\b\d+(?:[.,]\d+)*(?:\s*(?:k|nghin|ngan|trieu|tr|usd|vnd|dong|d))\b"
+)
+BUDGET_PER_PERSON_RE = re.compile(
+    r"\b(?:moi nguoi|per person|per capita|/\s*nguoi)\b"
+)
+BUDGET_GROUP_TOTAL_RE = re.compile(
+    r"\b(?:tong cong|ca nhom|ca chuyen|for the whole group|group total|total trip)\b"
+)
+CUISINE_ALIASES = {
+    "vietnamese": ("mon viet", "am thuc viet", "vietnamese food", "viet food"),
+}
 
 
 def area_of(value):
@@ -131,19 +147,51 @@ def _budget(text):
     t = strip_accents(text)
     if re.search(r"\b(re|cheap|tiet kiem|low)\b", t):
         return {"budget_level": "low"}
-    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|trieu|tr|usd)?", t.replace("$", ""))
+    m = re.search(
+        r"(\d+(?:[.,]\d+)*)(?:\s*(k|nghin|ngan|trieu|tr|usd|vnd|dong|d))?",
+        t.replace("$", ""),
+    )
     if not m:
         return {}
-    v = float(m.group(1).replace(",", "."))
+    raw_amount = m.group(1)
+    if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw_amount):
+        amount = float(re.sub(r"[.,]", "", raw_amount))
+    else:
+        amount = float(raw_amount.replace(",", "."))
     unit = m.group(2) or ("usd" if "$" in t else "")
-    mult = {"k": 1e3, "nghin": 1e3, "ngan": 1e3, "trieu": 1e6, "tr": 1e6, "usd": 25000}.get(unit, 1e3 if v < 1000 else 1)
-    return {"budget_vnd": int(v * mult)}
+    multiplier = {
+        "k": 1_000,
+        "nghin": 1_000,
+        "ngan": 1_000,
+        "trieu": 1_000_000,
+        "tr": 1_000_000,
+        "usd": 25_000,
+    }.get(unit, 1_000 if amount < 1_000 else 1)
+    if unit in {"vnd", "dong", "d"}:
+        multiplier = 1
+    return {"budget_vnd": int(amount * multiplier)}
 
 
 def extract_slots(text):
     """Trả về (slots, spans), gồm thời lượng, khung giờ, sở thích và các ràng buộc lịch."""
     slots, places, spans = {}, [], tag(text)
     normalized = strip_accents(text)
+    budget_match = EXPLICIT_BUDGET_RE.search(normalized)
+    if not budget_match:
+        budget_match = BUDGET_AMOUNT_RE.search(normalized)
+    if budget_match:
+        slots.update(_budget(budget_match.group(0)))
+        if BUDGET_PER_PERSON_RE.search(normalized):
+            slots["budget_scope"] = "per_person"
+        elif BUDGET_GROUP_TOTAL_RE.search(normalized):
+            slots["budget_scope"] = "group_total"
+    for cuisine, aliases in CUISINE_ALIASES.items():
+        if any(
+            re.search(rf"\b{re.escape(alias)}\b", normalized)
+            for alias in aliases
+        ):
+            slots["cuisine"] = cuisine
+            break
     day_count = re.search(
         r"\b(\d+|mot|hai|ba|bon|nam|sau|bay|one|two|three|four|five|six|seven)\s*(?:ngay|day)\b",
         normalized,

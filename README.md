@@ -40,7 +40,7 @@
 | **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 |
 | **AI / Agent** | Mô hình intent Scikit-learn đã huấn luyện, TF-IDF ranker, Ollama cục bộ và planner nội bộ |
 | **Bảo mật** | JWT (python-jose), Bcrypt |
-| **Cơ sở dữ liệu** | PostgreSQL cho production; MySQL hoặc SQLite cho local |
+| **Cơ sở dữ liệu** | PostgreSQL bắt buộc cho production; SQLite mặc định khi chạy local |
 | **Frontend** | Vanilla HTML5/CSS3, JavaScript ES Modules (Kiến trúc Module hóa) |
 | **Bản đồ** | Leaflet.js, OpenStreetMap Tiles |
 
@@ -57,7 +57,7 @@ agentic-ai-local-guide/
 │   ├── services/           # Business logic (auth_service, etc.)
 │   ├── agent.py            # LangGraph ReAct AI Agent với công cụ tra cứu địa điểm & thời tiết
 │   ├── auth_utils.py       # Middleware xác thực JWT, phân quyền get_current_user & require_admin
-│   ├── database.py         # Cấu hình engine kết nối DB (Tự động fallback MySQL -> SQLite)
+│   ├── database.py         # PostgreSQL production; SQLite local
 │   └── main.py             # Entrypoint khởi tạo FastAPI, CORS, Exception Handlers & Seeder
 ├── frontend/
 │   ├── css/                # CSS tách module (base.css, topbar.css, search.css, map.css, modal.css, toast.css)
@@ -77,7 +77,7 @@ agentic-ai-local-guide/
 * **Hệ điều hành**: Windows 10/11, macOS, hoặc Linux.
 * **Python**: Phiên bản `3.10` trở lên (Đã kiểm thử hoạt động hoàn hảo trên Python 3.11 & Python 3.13).
 * **Trình duyệt**: Chrome, Edge, Firefox, Brave phiên bản mới nhất.
-* *(Tùy chọn)*: **MySQL / XAMPP** (Nếu không bật MySQL, hệ thống sẽ tự động dùng SQLite có sẵn).
+* *(Tùy chọn)*: MySQL cho môi trường local nếu đã cài driver và cấu hình `DATABASE_URL`.
 
 ---
 
@@ -142,15 +142,17 @@ Mở file `.env` và cập nhật các thông số (nếu có):
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen3:1.7b
 
-# Cấu hình kết nối MySQL (Nếu MySQL không bật, Backend sẽ tự động dùng SQLite: local_guide.db)
-DATABASE_URL=mysql+pymysql://root:1234@localhost:3306/agentic_local_guide
+# Local mặc định dùng SQLite khi không có DATABASE_URL.
+# Nếu đã đặt DATABASE_URL nhưng kết nối lỗi, ứng dụng dừng thay vì âm thầm chuyển về SQLite.
+# Production bắt buộc dùng PostgreSQL bền vững qua biến môi trường trên Render.
+# DATABASE_URL=postgresql://...
 
 # Khóa bí mật mã hóa JWT
 SECRET_KEY=agentic-ai-local-guide-secret-key-2026
 ```
 
 > [!NOTE]
-> Chat chính `/api/ai-guide/chat-stream` dùng mô hình Scikit-learn để định tuyến ý định và xếp hạng địa điểm, Ollama để hiểu ngữ cảnh/bổ sung diễn đạt, và dialogue/planner cục bộ để tạo dữ liệu đã xác minh. Khi Ollama không khả dụng, hệ thống dùng kết quả dialogue cục bộ. Địa điểm, giá và dữ kiện địa phương chỉ được khẳng định khi có dữ liệu xác minh. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**. Tài khoản và lịch sử chat đã đăng nhập được lưu trong database; phiên đăng nhập có hiệu lực 7 ngày; production phải dùng PostgreSQL bền vững qua `DATABASE_URL`.
+> Chat chính `/api/ai-guide/chat-stream` truy vấn POI qua database và chỉ đề xuất bản ghi có địa chỉ Đà Nẵng; Hội An/Quảng Nam ngoài phạm vi POI được hỗ trợ. Hỏi số lượng địa điểm/nhà hàng sẽ đếm trực tiếp bản ghi đang hoạt động, không dùng dữ liệu mẫu trong mã. Giá theo ngân sách chỉ lọc được khi database có mức giá VND kèm nguồn và ngày xác minh; nếu chưa có dữ liệu giá, chatbot sẽ nói rõ thay vì suy đoán. Dùng `GET /api/health/database` để xem loại database và các số đếm trực tiếp (tổng bản ghi, POI Đà Nẵng đang hoạt động, nhà hàng, điểm tham quan, tọa độ hợp lệ, POI có bản ghi giá). Endpoint trả `503` khi không thể truy vấn database. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**. Tài khoản và lịch sử chat đã đăng nhập được lưu trong database; phiên đăng nhập có hiệu lực 7 ngày; production phải dùng PostgreSQL bền vững qua `DATABASE_URL`.
 
 #### Đăng nhập Google / Facebook (tùy chọn)
 
@@ -166,7 +168,13 @@ FACEBOOK_REDIRECT_URI=http://127.0.0.1:8000/auth/facebook/callback
 FRONTEND_URL=http://127.0.0.1:5500
 ```
 
-Đăng ký đúng từng callback URL ở trang cấu hình của nhà cung cấp. Trên môi trường deploy, thay các URL localhost bằng URL HTTPS thực tế; `FRONTEND_URL` chỉ là origin, không kèm đường dẫn. Giữ các secret trong biến môi trường, không đưa vào frontend hay commit vào Git. Nếu thiếu cấu hình, endpoint OAuth sẽ báo lỗi cấu hình rõ ràng thay vì giả lập đăng nhập.
+Đăng ký đúng từng callback URL ở trang cấu hình của nhà cung cấp. Trên Render, `GOOGLE_REDIRECT_URI` là URL API HTTPS và `FRONTEND_URL` là origin frontend HTTPS; hai host có thể khác nhau. Khai báo frontend origin trong Authorized JavaScript origins và callback URL trong Authorized redirect URIs của Google. Giữ các secret trong biến môi trường, không đưa vào frontend hay commit vào Git.
+
+#### Cấu hình production trên Render
+
+Tạo PostgreSQL bền vững trên Render và đặt `DATABASE_URL` trong **Environment** của web service thành connection string của database. Dùng Internal Database URL khi web service và database cùng vùng Render; nếu không, dùng External Database URL. Không ghi connection string hoặc mật khẩu vào Git, README hay frontend. Ứng dụng và các truy vấn của AI dùng cùng database; `GET /db-test` giữ tương thích kiểm tra kết nối cơ bản, còn `GET /api/health/database` báo dialect thực tế và các số đếm theo phạm vi POI Đà Nẵng. Sau khi cập nhật cấu hình hoặc mã nguồn, deploy lại web service rồi kiểm tra hai endpoint này trên domain production.
+
+Đặt `GOOGLE_CLIENT_ID` và `GOOGLE_CLIENT_SECRET` trong Environment của Render. Callback production phải trùng chính xác ở Google Cloud Console và biến `GOOGLE_REDIRECT_URI`: `https://ai-agentic-local-guide-3.onrender.com/auth/google/callback`. Đặt `FRONTEND_URL` thành `https://danang-guide.onrender.com` và `PUBLIC_ORIGIN` thành `https://ai-agentic-local-guide-3.onrender.com`. Cấu hình API URL của frontend đã ánh xạ domain frontend tới backend. Sau khi cập nhật cấu hình hoặc mã nguồn, deploy lại cả hai service nếu chúng deploy riêng.
 
 ---
 

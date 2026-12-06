@@ -103,7 +103,12 @@ def _load_candidates(db, want: str) -> list[tuple[str, str]]:
     """
     from backend.models.place import Place
 
-    base = db.query(Place.name, Place.category).filter(Place.is_active.is_(True))
+    from backend.services.place_repo import in_danang_filter
+
+    base = db.query(Place.name, Place.category).filter(
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
+    )
     col = getattr(Place, "weather_profile", None)
     rows = []
     if col is not None:

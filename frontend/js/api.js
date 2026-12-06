@@ -8,7 +8,7 @@
 
 const CFG = window.LOCAL_GUIDE_CONFIG || {
   USE_MOCK: false,
-  API_BASE: 'http://127.0.0.1:8000',
+  API_BASE: window.API_BASE_URL || window.location.origin,
   TOKEN_KEY: 'localguide_token'
 };
 

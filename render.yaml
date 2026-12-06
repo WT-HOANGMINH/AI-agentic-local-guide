@@ -18,6 +18,7 @@ services:
       uvicorn backend.main:app
       --host 0.0.0.0
       --port $PORT
+    healthCheckPath: /api/health/database
 
     autoDeployTrigger: checksPass
 
@@ -44,10 +45,10 @@ services:
         sync: false
 
       - key: GOOGLE_REDIRECT_URI
-        sync: false
+        value: https://ai-agentic-local-guide-3.onrender.com/auth/google/callback
 
       - key: FRONTEND_URL
-        sync: false
+        value: https://danang-guide.onrender.com
 
       - key: FACEBOOK_APP_ID
         sync: false
@@ -68,4 +69,4 @@ services:
         value: qwen3:1.7b
 
       - key: PUBLIC_ORIGIN
-        sync: false
+        value: https://ai-agentic-local-guide-3.onrender.com

@@ -8,15 +8,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from backend.database import engine, Base
 from backend.models.user import User
-from backend.models.place import Place
+from backend.models.place import Place, PlacePrice
 from backend.models.preference import UserPreference
 from backend.models.itinerary import Itinerary, ItineraryItem
 from backend.models.favorite import Favorite
 from backend.services.itinerary_migration import ensure_itinerary_data_column
+from backend.services import place_repo
 
 from backend.routes.auth import router as auth_router
 from backend.routes.users import router as users_router
@@ -386,7 +387,7 @@ def health():
     }
 
 # ==============================================================
-# MySQL Connection Test
+# Database Connection Test
 # ==============================================================
 
 @app.get("/db-test")
@@ -394,22 +395,95 @@ def database_test():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+            active_places_count = connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM places "
+                    "WHERE is_active = :is_active"
+                ),
+                {"is_active": True},
+            ).scalar_one()
 
         return {
             "status": "OK",
-            "database": "MySQL connected successfully",
+            "database": engine.dialect.name,
+            "active_places_count": active_places_count,
         }
 
     except Exception as error:
-        safe_msg = (
-            str(error)
-            .encode("ascii", "replace")
-            .decode("ascii")
+        print(
+            "[Database] Readiness check failed:",
+            type(error).__name__,
         )
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to query the application database.",
+        ) from error
 
-        print(f"Database connection error: {safe_msg}")
+
+@app.get("/api/health/database")
+def database_health():
+    """Report live database counts without exposing connection details."""
+    active_danang = (
+        Place.is_active.is_(True),
+        place_repo.in_danang_filter(Place),
+    )
+    try:
+        with engine.connect() as connection:
+            total_places = connection.execute(
+                select(func.count(Place.id))
+            ).scalar_one()
+            active_places = connection.execute(
+                select(func.count(Place.id)).where(Place.is_active.is_(True))
+            ).scalar_one()
+            danang_active = connection.execute(
+                select(func.count(Place.id)).where(*active_danang)
+            ).scalar_one()
+            restaurants = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.category == "restaurant",
+                )
+            ).scalar_one()
+            attractions = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.category == "tourist_attraction",
+                )
+            ).scalar_one()
+            valid_coordinates = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.latitude.between(-90, 90),
+                    Place.longitude.between(-180, 180),
+                )
+            ).scalar_one()
+            with_prices = connection.execute(
+                select(func.count(func.distinct(Place.id)))
+                .select_from(Place)
+                .join(PlacePrice, PlacePrice.place_id == Place.id)
+                .where(*active_danang)
+            ).scalar_one()
 
         return {
-            "status": "ERROR",
-            "message": "Unable to connect to the database",
+            "status": "OK",
+            "database": engine.dialect.name,
+            "scope": "Da Nang",
+            "counts": {
+                "total_places": total_places,
+                "active_places": active_places,
+                "active_danang_pois": danang_active,
+                "restaurants": restaurants,
+                "attractions": attractions,
+                "valid_coordinates": valid_coordinates,
+                "pois_with_price_records": with_prices,
+            },
         }
+    except Exception as error:
+        print(
+            "[Database] Diagnostics failed:",
+            type(error).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database diagnostics are unavailable.",
+        ) from error

@@ -9,6 +9,7 @@ import uuid
 import httpx
 
 from dotenv import load_dotenv
+from google.auth.exceptions import GoogleAuthError
 from fastapi import (
     APIRouter,
     Depends,
@@ -216,9 +217,20 @@ def _login_response(user: User):
 
 @router.post("/google")
 def google_legacy_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
-    if not payload.email or not payload.name:
-        raise HTTPException(status_code=400, detail="Thiếu email hoặc tên người dùng")
-    user = _social_login_user(db, payload.email, payload.name, payload.picture)
+    if not payload.credential:
+        raise HTTPException(
+            status_code=401,
+            detail="Cần credential ID token do Google cấp để đăng nhập.",
+        )
+    identity = _verified_google_identity(payload.credential)
+    user = _social_login_user(
+        db,
+        identity["email"],
+        identity["name"],
+        identity["picture"],
+    )
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Tài khoản đã bị vô hiệu hóa")
     return _login_response(user)
 
 
@@ -243,7 +255,78 @@ def facebook_legacy_login(payload: FacebookLoginRequest, db: Session = Depends(g
 
 
 def google_callback_url() -> str:
-    return os.getenv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/auth/google/callback")
+    callback_url = os.getenv("GOOGLE_REDIRECT_URI", "").strip()
+    if not callback_url:
+        if IS_PRODUCTION:
+            raise HTTPException(
+                status_code=503,
+                detail="Thiếu GOOGLE_REDIRECT_URI. Hãy cấu hình URL callback HTTPS của ứng dụng.",
+            )
+        return "http://127.0.0.1:8000/auth/google/callback"
+
+    parsed = urllib.parse.urlsplit(callback_url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="GOOGLE_REDIRECT_URI phải là URL callback HTTP(S) hợp lệ.",
+        )
+    if IS_PRODUCTION and parsed.scheme != "https":
+        raise HTTPException(
+            status_code=503,
+            detail="GOOGLE_REDIRECT_URI trên production phải dùng HTTPS.",
+        )
+    return callback_url
+
+
+def _verified_google_identity(credential: str) -> dict:
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=503,
+            detail="Google OAuth chưa được cấu hình.",
+        )
+
+    try:
+        claims = id_token.verify_oauth2_token(
+            credential,
+            google_requests.Request(),
+            GOOGLE_CLIENT_ID,
+        )
+    except (ValueError, GoogleAuthError) as error:
+        logger.warning("Google ID token verification failed (%s).", type(error).__name__)
+        raise HTTPException(
+            status_code=401,
+            detail="Thông tin đăng nhập Google không hợp lệ hoặc đã hết hạn.",
+        ) from error
+
+    email = claims.get("email")
+    subject = claims.get("sub")
+    if not email or not subject or claims.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=401,
+            detail="Tài khoản Google chưa xác minh email hoặc thiếu thông tin cần thiết.",
+        )
+
+    return {
+        "email": email,
+        "name": claims.get("name") or email.split("@", 1)[0],
+        "picture": claims.get("picture"),
+    }
+
+
+def _google_oauth_failure_response() -> RedirectResponse:
+    response = RedirectResponse(
+        _oauth_redirect_url("google", success=False),
+        status_code=303,
+    )
+    response.delete_cookie(key=STATE_COOKIE, path="/")
+    return response
 
 
 def facebook_callback_url() -> str:
@@ -258,7 +341,11 @@ def _oauth_redirect_url(provider: str, success: bool) -> str:
     frontend_url = (os.getenv("FRONTEND_URL") or os.getenv("PUBLIC_ORIGIN", "")).strip().rstrip("/")
     if not frontend_url:
         page = "index.html" if success else "login.html"
-        query = "?auth=success" if success else f"?auth=error&provider={provider}"
+        query = (
+            f"?auth=success&provider={provider}"
+            if success
+            else f"?auth=error&provider={provider}"
+        )
         return f"/app/{page}{query}"
 
     parsed = urllib.parse.urlsplit(frontend_url)
@@ -270,7 +357,18 @@ def _oauth_redirect_url(provider: str, success: bool) -> str:
         raise RuntimeError("FRONTEND_URL must be an origin without a path.")
     page = "index.html" if success else "login.html"
     query = f"?auth=success&provider={provider}" if success else f"?auth=error&provider={provider}"
-    return f"{frontend_url}/app/{page}{query}"
+    backend_url = (
+        os.getenv("PUBLIC_ORIGIN")
+        or os.getenv("API_BASE_URL", "")
+    ).strip()
+    backend = urllib.parse.urlsplit(backend_url)
+    same_origin = (
+        backend.scheme.lower() == parsed.scheme.lower()
+        and (backend.hostname or "").lower() == (parsed.hostname or "").lower()
+        and backend.port == parsed.port
+    )
+    app_path = "/app" if same_origin else ""
+    return f"{frontend_url}{app_path}/{page}{query}"
 
 
 def _oauth_session_response(user: User, provider: str) -> RedirectResponse:
@@ -301,6 +399,7 @@ def get_google_auth_url(response: Response):
             status_code=503,
             detail="Google OAuth chưa được cấu hình. Hãy thiết lập GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET và GOOGLE_REDIRECT_URI.",
         )
+    callback_url = google_callback_url()
     state = secrets.token_urlsafe(32)
     response.set_cookie(
         key=STATE_COOKIE,
@@ -313,7 +412,7 @@ def get_google_auth_url(response: Response):
     )
     params = {
         "client_id": GOOGLE_CLIENT_ID,
-        "redirect_uri": google_callback_url(),
+        "redirect_uri": callback_url,
         "response_type": "code",
         "scope": "openid email profile",
         "prompt": "select_account",
@@ -356,11 +455,58 @@ def get_facebook_auth_url(response: Response):
 
 
 @router.get("/google/callback")
-def google_callback(request: Request, code: str, state: str, db: Session = Depends(get_db)):
+def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
     saved_state = request.cookies.get(STATE_COOKIE)
-    if not saved_state or not hmac.compare_digest(saved_state, state):
+    if not state or not saved_state or not hmac.compare_digest(saved_state, state):
         raise HTTPException(status_code=400, detail="OAuth state không hợp lệ")
-    raise HTTPException(status_code=400, detail="Không xác minh được đăng nhập Google")
+    if error or not code:
+        return _google_oauth_failure_response()
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        logger.error("Google OAuth callback received without client credentials.")
+        return _google_oauth_failure_response()
+
+    try:
+        token_response = httpx.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": google_callback_url(),
+                "grant_type": "authorization_code",
+            },
+            timeout=10.0,
+        )
+        token_response.raise_for_status()
+        credential = token_response.json().get("id_token")
+        if not credential:
+            raise ValueError("Google token response did not contain an ID token.")
+        identity = _verified_google_identity(credential)
+    except (httpx.HTTPError, ValueError, HTTPException) as exception:
+        logger.warning(
+            "Google OAuth callback failed (%s).",
+            type(exception).__name__,
+        )
+        return _google_oauth_failure_response()
+
+    user = _social_login_user(
+        db,
+        identity["email"],
+        identity["name"],
+        identity["picture"],
+    )
+    if not user.is_active:
+        return _google_oauth_failure_response()
+
+    response = _oauth_session_response(user, "google")
+    response.delete_cookie(key=STATE_COOKIE, path="/")
+    return response
 
 
 @router.get("/facebook/callback")

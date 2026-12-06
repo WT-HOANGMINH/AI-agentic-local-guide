@@ -14,6 +14,7 @@ from backend.schemas.place import (
     PlaceResponse,
     PlaceUpdate,
 )
+from backend.services.place_repo import in_danang_filter
 
 router = APIRouter(
     prefix="/places",
@@ -52,7 +53,10 @@ def get_places(
     API công khai cho phép tìm kiếm và lọc danh sách địa điểm tại Đà Nẵng.
     Hỗ trợ phân trang, tìm kiếm từ khóa, danh mục và mức giá.
     """
-    query = db.query(Place).filter(Place.is_active == True)
+    query = db.query(Place).filter(
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
+    )
 
     # Tìm theo tên hoặc mô tả
     if keyword:
@@ -136,7 +140,8 @@ def get_nearby_places(
         return earth_radius * c
 
     query = db.query(Place).filter(
-        Place.is_active == True,
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
         Place.latitude.isnot(None),
         Place.longitude.isnot(None)
     )
@@ -279,7 +284,8 @@ def get_place_detail(
         db.query(Place)
         .filter(
             Place.id == place_id,
-            Place.is_active == True
+            Place.is_active.is_(True),
+            in_danang_filter(Place),
         )
         .first()
     )

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from backend.models.place import Place
 from backend.services import planner_service as planner
 from backend.services.intent_service import predict_intent as predict_trained_intent
+from backend.services.place_repo import in_danang_filter
 
 MIN_CONFIDENCE = 0.35
 SHOW_DISCLAIMER = False  # True = them cau "thong tin chi mang tinh tham khao"
@@ -99,7 +100,11 @@ def _search_places(db: Session, category: str, text: str, limit: int = 5):
     folded = strip_accents(text)
     places = (
         db.query(Place)
-        .filter(Place.is_active == True, Place.category == category)  # noqa: E712
+        .filter(
+            Place.is_active.is_(True),
+            in_danang_filter(Place),
+            Place.category == category,
+        )
         .order_by(Place.id)
         .all()
     )
@@ -181,18 +186,31 @@ def answer(message: str, db: Session, lat=None, lng=None) -> dict:
             intent = "attraction"
         routed = True
 
+    if re.search(r"\b(hoi an|quang nam|my son)\b", folded):
+        return {
+            "reply": (
+                "Dữ liệu POI của trợ lý hiện chỉ bao phủ Đà Nẵng; "
+                "mình chưa thể xác minh địa điểm ở Hội An, Quảng Nam hoặc Mỹ Sơn."
+                if vi else
+                "The assistant's POI data currently covers Da Nang only; "
+                "I can't verify places in Hoi An, Quang Nam or My Son."
+            ),
+            "intent": intent,
+            "confidence": round(conf, 3),
+        }
+
     if not routed and conf < MIN_CONFIDENCE:
         reply = ("Mình chưa hiểu rõ câu hỏi. Bạn có thể hỏi về địa điểm, quán ăn, cà phê, "
-                 "lịch trình hoặc thời tiết ở Đà Nẵng và Hội An nhé?" if vi else
+                 "lịch trình hoặc thời tiết ở Đà Nẵng nhé?" if vi else
                  "I'm not sure I understood. Ask me about places, food, cafes, itineraries "
-                 "or weather in Da Nang and Hoi An.")
+                 "or weather in Da Nang.")
         return {"reply": reply, "intent": "unknown", "confidence": round(conf, 3)}
 
     # 3) Tra loi theo y dinh
     if intent == "out_of_scope":
-        reply = ("Mình chỉ hỗ trợ thông tin du lịch Đà Nẵng và Hội An. "
+        reply = ("Mình chỉ hỗ trợ thông tin du lịch Đà Nẵng. "
                  "Bạn muốn tìm địa điểm, món ăn hay lịch trình?"
-                 if vi else "I can only help with Da Nang and Hoi An travel. "
+                 if vi else "I can only help with Da Nang travel. "
                             "Want places, food or an itinerary?")
 
     elif intent == "itinerary":
