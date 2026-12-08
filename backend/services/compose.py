@@ -46,6 +46,8 @@ def join_list(items, lang):
 # ---------- tóm tắt những gì AI đã hiểu ----------
 def wishes_summary(slots, place_labels, lang):
     parts = list(place_labels)
+    if slots.get("include_meals") and not slots.get("dish") and not slots.get("meal"):
+        parts.append("ăn uống" if lang == "vi" else "meals")
     dish = [DISH_LABEL.get(d, d) for d in slots.get("dish", [])]
     meal = slots.get("meal")
     when = {"breakfast": ("buổi sáng", "for breakfast"), "lunch": ("buổi trưa", "for lunch"),

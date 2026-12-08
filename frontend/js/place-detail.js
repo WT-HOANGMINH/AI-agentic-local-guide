@@ -159,13 +159,15 @@ document.addEventListener('DOMContentLoaded', async () => {
           <p>${escapeHTML(place.opening_hours || "Chưa có thông tin giờ mở cửa.")}</p>
 
 
-        <div class="detail-label">Giá vé</div>
+        <div class="detail-label">Giá vé / chi phí tham khảo</div>
 
-    <p>
+        <p>
           ${escapeHTML(
-          place.ticket_info || "Chưa cập nhật thông tin giá vé."
-  )}
-    </p>
+            place.estimated_price_text ||
+            place.ticket_info ||
+            "Chưa cập nhật thông tin giá."
+          )}
+        </p>
 
           ${place.ticket_source_url &&
           place.ticket_source_url.startsWith("https://")

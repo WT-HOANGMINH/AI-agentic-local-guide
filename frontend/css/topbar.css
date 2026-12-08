@@ -41,7 +41,7 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-md);
-    background: linear-gradient(135deg, #14b8a6, #0d9488);
+    background: linear-gradient(135deg, #38bdf8, #0969c4);
     color: #ffffff;
     font-size: 19px;
     box-shadow: 0 4px 12px var(--primary-glow);
@@ -180,7 +180,7 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    background: linear-gradient(135deg, #0d9488, #0284c7);
+    background: linear-gradient(135deg, #0969c4, #0b1f33);
     color: #ffffff;
     font-weight: 700;
     font-size: 13px;
@@ -217,8 +217,8 @@
 }
 
 .role-user {
-    background: #ccfbf1;
-    color: #0f766e;
+    background: #eff6ff;
+    color: #0969c4;
 }
 
 .btn-logout {

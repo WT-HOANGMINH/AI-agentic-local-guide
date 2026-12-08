@@ -639,10 +639,14 @@ def _llm_mode(reply: dict[str, Any]) -> str:
         return "skip"
     if not is_ollama_available():
         return "skip"
+    if reply.get("intent") in {"general", "out_of_scope", "unclear"}:
+        return "skip"
     if reply.get("intent") in GENERAL_INTENTS:
         return "general"
+    if reply.get("intent") in {"itinerary", "food", "attraction", "cafe", "accommodation", "transport", "weather", "ask_detail", "modify_itinerary"}:
+        return "skip"
     if len(reply.get("text") or "") > REWRITE_MAX_CHARS:
-        return "skip"  # dữ liệu dài (lịch trình...): giữ nguyên văn đã xác minh
+        return "skip"
     return "grounded"
 
 

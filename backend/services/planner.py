@@ -174,6 +174,7 @@ def build_day(
     day_end=None,
     coffee=None,
     rest_min=0,
+    food_only=False,
 ):
     day_end_min = (
         22 * 60
@@ -293,7 +294,7 @@ def build_day(
         for stop in stops
     )
     return_min = 0
-    if stops and not has_evening_visit and day_end_min >= 18 * 60:
+    if stops and not food_only and not has_evening_visit and day_end_min >= 18 * 60:
         # Cuối ngày: về nơi lưu trú rồi nghỉ ngơi. Chưa biết khách sạn ở đâu nên
         # thời gian về là ƯỚC TÍNH, tính về khu trung tâm.
         last_end = max(to_min(stop["end"]) for stop in stops)
@@ -324,7 +325,7 @@ def build_day(
                     "end": to_str(day_end_min),
                     "name": "Thời gian tự do buổi tối (nghỉ ngơi hoặc khám phá gần nơi lưu trú)",
                 })
-    elif day_end_min >= 21 * 60 and not has_evening_visit:
+    elif not food_only and day_end_min >= 21 * 60 and not has_evening_visit:
         # Ngày không có điểm nào xếp được: giữ khối thời gian tự do như trước.
         evening_start = 19 * 60
         evening_end = min(day_end_min, 21 * 60)
@@ -499,7 +500,7 @@ def plan_trip(
 def plan_groups(groups, foods, cafes=None, day_start=None, day_kwargs=None):
     out, used_meals = [], set()
     for group in groups:
-        if not group:
+        if not group and not foods:
             continue
         kw = dict(day_kwargs(group, used_meals)) if day_kwargs else {}
         day_foods = kw.pop("foods", foods)

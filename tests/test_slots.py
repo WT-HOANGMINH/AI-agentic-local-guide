@@ -36,6 +36,40 @@ def test_budget_variants_and_per_person_or_group_scope_are_preserved():
     assert ss.extract_slots("Tìm món Việt ở Đà Nẵng")[0]["cuisine"] == "vietnamese"
 
 
+def test_food_dining_request_is_recognized_in_itinerary_question():
+    slots, _ = ss.extract_slots(
+        "Lên lịch 2 ngày cho 2 người, ngân sách 600.000 đồng tổng cộng, tôi muốn ăn uống"
+    )
+
+    assert slots["days"] == 2
+    assert slots["people"] == 2
+    assert slots["budget_vnd"] == 600_000
+    assert slots["budget_scope"] == "group_total"
+    assert slots["include_meals"] is True
+
+
+def test_local_food_budget_and_dietary_context_are_extracted():
+    slots, _ = ss.extract_slots(
+        "Tôi có 800k và chỉ có một ngày ở Đà Nẵng, tôi muốn ăn đặc sản địa phương nhưng không ăn hải sản"
+    )
+
+    assert slots["budget_vnd"] == 800_000
+    assert slots["days"] == 1
+    assert slots["include_meals"] is True
+    assert "no_seafood" in slots["dietary_restrictions"]
+
+
+def test_vietnamese_local_specialties_are_food_interest():
+    slots, _ = ss.extract_slots(
+        "Tôi có 500k và muốn khám phá đặc sản Đà Nẵng trong một ngày"
+    )
+
+    assert slots["budget_vnd"] == 500_000
+    assert slots["days"] == 1
+    assert slots["include_meals"] is True
+    assert "food" in slots["interests"]
+
+
 def test_tagger_if_trained():
     if not ss.model_ready():
         return          # chưa huấn luyện: bỏ qua (chạy train_slots.py trước)

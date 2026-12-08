@@ -252,7 +252,20 @@ def extract_slots(text):
         elif kind == "PLACE":
             places.append(val)
     if places:
-        slots["places"] = places
+        false_place_fragments = {
+            "kham",
+            "kham pha",
+            "tham quan",
+            "du lich",
+            "trai nghiem",
+            "di choi",
+        }
+        slots["places"] = [
+            place for place in places
+            if strip_accents(place).strip() not in false_place_fragments
+        ]
+        if not slots["places"]:
+            slots.pop("places")
 
     if slots.get("day_end") and slots.get("start_time", "00:00") >= slots["day_end"]:
         slots.pop("start_time", None)
@@ -290,9 +303,42 @@ def extract_slots(text):
     if re.search(r"\b(ca phe|cafe|coffee|cf)\b", normalized):
         slots["cafe_requested"] = True
         slots.setdefault("wants", []).append("coffee")
+
+    restrictions = []
+    if re.search(
+        r"\b(khong an|khong dung|tranh|khong nen|no seafood|does not eat|do not eat|dont eat)\b.{0,20}"
+        r"\b(hai san|seafood)\b",
+        normalized,
+    ):
+        restrictions.append("no_seafood")
+    if re.search(
+        r"\b(an chay|mon chay|vegetarian|vegan)\b",
+        normalized,
+    ):
+        restrictions.append("vegetarian")
+    if re.search(r"\b(khong an thit heo|khong an heo|no pork)\b", normalized):
+        restrictions.append("no_pork")
+    if re.search(r"\b(khong an thit bo|no beef)\b", normalized):
+        restrictions.append("no_beef")
+    if re.search(r"\b(khong cay|khong do cay|non spicy|not spicy)\b", normalized):
+        restrictions.append("non_spicy")
+    if restrictions:
+        slots["dietary_restrictions"] = restrictions
     if re.search(r"\b(nghi trua|nghi ngoi|ngu trua|nghi mot chut)\b", normalized):
         slots["midday_rest"] = True
         slots.setdefault("wants", []).append("rest")
+
+    if re.search(
+        r"\b(?:an uong|am thuc|mon ngon|dac san|dung bua|di an|quan an|nha hang|bua an|dining|eat|food)\b",
+        normalized,
+    ):
+        slots["include_meals"] = True
+
+    if re.search(
+        r"\b(?:dac san|specialty|specialities|local food|local cuisine|am thuc dia phuong)\b",
+        normalized,
+    ):
+        slots.setdefault("interests", []).append("food")
 
     companions = (
         ("couple", r"\b(ban gai|ban trai|nguoi yeu|vo chong|hai dua)\b"),
@@ -304,4 +350,17 @@ def extract_slots(text):
         if re.search(pattern, normalized):
             slots["companion"] = companion
             break
+    if re.search(r"\b(g r?ab|grab|taxi|xe cong nghe|xe hop|car)\b", normalized):
+        slots["transport_mode"] = "car"
+    elif re.search(r"\b(xe may|scooter|motorbike|motorcycle)\b", normalized):
+        slots["transport_mode"] = "motorbike"
+    elif re.search(r"\b(di bo|walking|on foot)\b", normalized):
+        slots["transport_mode"] = "walk"
+
+    origin_match = re.search(
+        r"\b(?:bat dau tu|xuat phat tu|from)\s+(.+?)(?:,|\.|$)",
+        normalized,
+    )
+    if origin_match:
+        slots["origin"] = origin_match.group(1).strip()
     return slots, spans

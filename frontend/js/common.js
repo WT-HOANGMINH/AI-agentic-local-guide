@@ -410,6 +410,14 @@ function placeCard(p, fav = false, eagerImage = false) {
         </p>
 
         ${
+          p.estimated_price_text
+            ? `<p class="small place-estimated-price">
+                 💰 ${esc(p.estimated_price_text)}
+               </p>`
+            : ''
+        }
+
+        ${
           p.distanceNote
             ? `<p class="small muted">
                  📏 ${esc(p.distanceNote)}
@@ -612,7 +620,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const streamStyles = document.createElement('link');
     streamStyles.rel = 'stylesheet';
-    streamStyles.href = 'css/chat-stream.css?v=nearby-gps-1';
+    streamStyles.href = 'css/chat-stream.css?v=ocean-blue-2';
     document.head.appendChild(streamStyles);
 
     loadScript('js/ai-chat.js')

@@ -9,7 +9,7 @@
   // Tu nap CSS cua widget
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "css/chat-widget.css?v=chat-widget-layout-3";
+  css.href = "css/chat-widget.css?v=ocean-blue-2";
   document.head.appendChild(css);
 
   const root = document.createElement("div");

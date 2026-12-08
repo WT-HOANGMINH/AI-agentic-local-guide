@@ -430,6 +430,31 @@ def test_contextual_nearby_search_uses_previous_database_place(monkeypatch):
     assert "Quán ăn gần đó" in result["text"]
 
 
+def test_food_search_excludes_seafood_when_restricted(monkeypatch):
+    seafood = P(45, "Hải sản Thời Cũ", "restaurant")
+    seafood.description = "Nhà hàng hải sản tươi sống"
+    vegetarian = P(46, "Quán cơm chay", "restaurant")
+    vegetarian.description = "Quán chay, món chay địa phương"
+    monkeypatch.setattr(
+        dlg,
+        "get_ranker",
+        lambda _db: SearchRanker([seafood, vegetarian]),
+    )
+
+    result = dlg.handle_search(
+        dlg.State(),
+        None,
+        "food",
+        "Tìm quán ăn không hải sản",
+        {"dietary_restrictions": ["no_seafood"]},
+        None,
+        [],
+    )
+
+    assert "Quán cơm chay" in result["text"]
+    assert "Hải sản Thời Cũ" not in result["text"]
+
+
 def test_explicit_place_nearby_phrase_is_not_treated_as_current_location():
     assert not dlg.is_current_location_request("Tìm quán ăn gần Cầu Rồng")
 

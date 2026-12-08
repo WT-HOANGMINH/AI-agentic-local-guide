@@ -15,6 +15,7 @@ from backend.schemas.place import (
     PlaceUpdate,
 )
 from backend.services.place_repo import in_danang_filter
+from backend.services.place_estimate import format_estimate
 
 router = APIRouter(
     prefix="/places",
@@ -80,6 +81,9 @@ def get_places(
 
     total = query.count()
     places = query.order_by(Place.id.asc()).offset(skip).limit(limit).all()
+    for place in places:
+        for field, value in format_estimate(place).items():
+            setattr(place, field, value)
 
     return {
         "total": total,
@@ -163,6 +167,7 @@ def get_nearby_places(
         )
 
         if distance <= radius_km:
+            estimate = format_estimate(place)
             item = PlaceNearbyItem(
                 id=place.id,
                 name=place.name,
@@ -174,7 +179,8 @@ def get_nearby_places(
                 price_level=place.price_level,
                 opening_hours=place.opening_hours,
                 is_active=place.is_active,
-                distance_km=round(distance, 2)
+                distance_km=round(distance, 2),
+                **estimate,
             )
             nearby_places.append(item)
 
@@ -296,6 +302,8 @@ def get_place_detail(
             detail="Không tìm thấy địa điểm này"
         )
 
+    for field, value in format_estimate(place).items():
+        setattr(place, field, value)
     return place
 
 

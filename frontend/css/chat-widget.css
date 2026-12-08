@@ -2,8 +2,8 @@
 /* DANANG GUIDE - FLOATING AI CHAT */
 
 #dgfw-root {
-  --dgfw-primary: #176b60;
-  --dgfw-dark: #105348;
+  --dgfw-primary: #0969c4;
+  --dgfw-dark: #0b1f33;
   font-family: 'Be Vietnam Pro', 'Trebuchet MS', Arial, sans-serif;
   font-size: 15px;
   font-weight: 500;
@@ -827,7 +827,7 @@
   object-fit: contain;
   display: block;
   animation: dgfw-robot-float 3s ease-in-out infinite;
-  filter: drop-shadow(0 7px 9px rgba(74, 34, 170, 0.23));
+  filter: drop-shadow(0 7px 9px rgba(9, 105, 196, 0.23));
 }
 
 .dgfw-launcher:hover {
@@ -946,4 +946,40 @@
 
 .dgfw-ai-tag {
   pointer-events: none;
+}
+
+/* Ocean-blue / black theme */
+.dgfw-header {
+  background: linear-gradient(120deg, #0b1f33, #0969c4) !important;
+}
+.dgfw-panel {
+  border-color: #dbeafe;
+  box-shadow: 0 18px 60px rgba(11, 31, 51, 0.28);
+}
+.dgfw-user,
+.dgfw-form button,
+.dgfw-response-suggestions button[role="checkbox"][aria-checked="true"],
+.dg-chip.on,
+.dg-linkbtn,
+.dg-links .dg-linkbtn {
+  background: #0969c4 !important;
+  border-color: #0969c4 !important;
+  color: #fff !important;
+}
+.dgfw-assistant {
+  color: #111827;
+  border-color: #dbeafe;
+}
+.dgfw-new-chat,
+.dgfw-history-item[aria-current="true"],
+.dgfw-response-suggestions button,
+.dgfw-suggestions button {
+  color: #0969c4;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.dgfw-conversation-tools,
+.dgfw-suggestions,
+.dgfw-form {
+  border-color: #dbeafe;
 }
