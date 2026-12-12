@@ -8,7 +8,7 @@
 
 const CFG = window.LOCAL_GUIDE_CONFIG || {
   USE_MOCK: false,
-  API_BASE: window.location.origin,
+  API_BASE: window.API_BASE_URL || window.location.origin,
   TOKEN_KEY: 'localguide_token'
 };
 
@@ -446,12 +446,7 @@ const API = {
   // ĐĂNG XUẤT
   // ==============================
 
-  async logout() {
-    if (!CFG.USE_MOCK) {
-      await this.request('/auth/logout', { method: 'POST' });
-    }
-
-    this._cookieAuthenticated = false;
+  logout() {
     localStorage.removeItem(
       CFG.TOKEN_KEY
     );
@@ -503,14 +498,12 @@ async getProfile() {
   }
 
   try {
-    const query = new URLSearchParams(location.search);
-    const oauthReturn = query.get('auth') === 'success' && query.get('result') !== 'linked';
-    let result;
-    if (oauthReturn) {
-      result = await this.request('/auth/me').catch(() => null);
-      if (result?.id) localStorage.removeItem(CFG.TOKEN_KEY);
-    }
-    result ||= await this.request('/auth/me', { auth: true });
+    const result = await this.request(
+      '/auth/me',
+      {
+        auth: true
+      }
+    );
 
     // Backend da xac thuc phien dang nhap
     this._cookieAuthenticated = true;
@@ -967,120 +960,6 @@ async getProfile() {
     });
   },
 
-  // Tim lich trinh thu cong dang duoc su dung
-  async getManualItinerary() {
-    if (CFG.USE_MOCK) {
-      throw new Error('Chuc nang nay can Backend.');
-    }
-
-    const result = await this.request(
-      '/itineraries/?limit=50',
-      { auth: true }
-    );
-
-    const savedId = store.get(itineraryIdKey());
-
-    const manualRecords = (result.itineraries || [])
-      .filter(item =>
-        item.description === 'manual_places_v1'
-      );
-
-    const selected = manualRecords.find(item =>
-      String(item.id) === String(savedId)
-    ) || manualRecords[0];
-
-    if (!selected) {
-      return null;
-    }
-
-    store.set(itineraryIdKey(), selected.id);
-
-    return this.getItineraryDetail(selected.id);
-  },
-  async getItineraryDetail(itineraryId) {
-  if (CFG.USE_MOCK) {
-      throw new Error('Chuc nang nay can Backend.');
-    }
-
-    return this.request(
-      '/itineraries/' + encodeURIComponent(itineraryId),
-      { auth: true }
-    );
-  },
-
-  // Cap nhat tong so ngay du lich
-  async updateItineraryDays(itineraryId, totalDays) {
-    const days = Number(totalDays);
-
-    if (!Number.isInteger(days) || days < 1 || days > 30) {
-      throw new Error('So ngay du lich phai tu 1 den 30.');
-    }
-
-    if (CFG.USE_MOCK) {
-      throw new Error('Chuc nang nay can Backend.');
-    }
-
-    return this.request(
-      '/itineraries/' + encodeURIComponent(itineraryId),
-      {
-        method: 'PUT',
-        auth: true,
-        body: { total_days: days }
-      }
-    );
-  },
-
-  // Them mot dia diem vao ngay duoc chon
-  async addItineraryItem(itineraryId, placeId, dayNumber, orderIndex) {
-    const day = Number(dayNumber);
-    const order = Number(orderIndex);
-    const place = Number(placeId);
-
-    if (
-      !Number.isInteger(place) || place < 1 ||
-      !Number.isInteger(day) || day < 1 ||
-      !Number.isInteger(order) || order < 1
-    ) {
-      throw new Error('Thong tin dia diem hoac ngay khong hop le.');
-    }
-
-    if (CFG.USE_MOCK) {
-      throw new Error('Chuc nang nay can Backend.');
-    }
-
-    return this.request(
-      '/itineraries/' +
-        encodeURIComponent(itineraryId) +
-        '/items',
-      {
-        method: 'POST',
-        auth: true,
-        body: {
-          place_id: place,
-          day_number: day,
-          order_index: order
-        }
-      }
-       );
-  },
-    async deleteItineraryItem(itineraryId, itemId) {
-    if (CFG.USE_MOCK) {
-      throw new Error(
-        'Chức năng xóa từng địa điểm chưa hỗ trợ chế độ dữ liệu mẫu.'
-      );
-    }
-
-    return this.request(
-      '/itineraries/' +
-        encodeURIComponent(itineraryId) +
-        '/items/' +
-        encodeURIComponent(itemId),
-      {
-        method: 'DELETE',
-        auth: true
-      }
-    );
-  },
   async itinerary() {
 
     if (CFG.USE_MOCK) {
@@ -1104,16 +983,11 @@ async getProfile() {
 
     const records = list.itineraries || [];
 
-
-    const manualRecords = records.filter(
-      x => x.description === 'manual_places_v1'
-    );
-
     const selected =
-      manualRecords.find(
-      x => String(x.id) === String(savedId)
-    ) || manualRecords[0];
-
+      records.find(x => x.id === savedId) ||
+      records.find(x =>
+        x.title === 'Lịch trình Đà Nẵng'
+      );
 
     if (!selected) {
       return [];
@@ -1179,14 +1053,8 @@ async getProfile() {
       itineraryIdKey()
     );
 
-
-    const manualRecords = (records.itineraries || [])
-    .filter(x => x.description === 'manual_places_v1');
-
-    const current =
-      manualRecords.find(
-      x => String(x.id) === String(savedId)
-    ) || manualRecords[0];
+    const current = (records.itineraries || [])
+      .find(x => String(x.id) === String(savedId));
 
     // Nếu đã có lịch trình, kiểm tra ID
     if (current) {
@@ -1272,11 +1140,10 @@ async getProfile() {
         method: 'POST',
         auth: true,
 
-      body: {
-        title: 'Lịch trình Đà Nẵng',
-        description: 'manual_places_v1',
+        body: {
+          title: 'Lịch trình Đà Nẵng',
 
-      total_days: 1,
+          total_days: 1,
 
           items: uniqueIds.map(
             (placeId, index) => ({

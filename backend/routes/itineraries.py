@@ -1,7 +1,7 @@
 import hashlib
 import json
+from collections import Counter
 from datetime import datetime, timedelta
-from copy import deepcopy
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +28,7 @@ from backend.schemas.itinerary import (
     ItineraryResponse,
     ItineraryUpdate,
 )
+from backend.services.place_repo import in_danang_filter
 
 router = APIRouter(
     prefix="/itineraries",
@@ -183,13 +184,26 @@ def generate_smart_itinerary(
     db.flush()
 
     # Lấy danh sách địa điểm theo các nhóm
-    attractions = db.query(Place).filter(Place.is_active == True, Place.category == "tourist_attraction").all()
-    restaurants = db.query(Place).filter(Place.is_active == True, Place.category == "restaurant").all()
-    cafes = db.query(Place).filter(Place.is_active == True, Place.category == "cafe").all()
-    others = db.query(Place).filter(Place.is_active == True, ~Place.category.in_(["tourist_attraction", "restaurant", "cafe"])).all()
+    active_danang = (Place.is_active.is_(True), in_danang_filter(Place))
+    attractions = db.query(Place).filter(
+        *active_danang,
+        Place.category == "tourist_attraction",
+    ).all()
+    restaurants = db.query(Place).filter(
+        *active_danang,
+        Place.category == "restaurant",
+    ).all()
+    cafes = db.query(Place).filter(
+        *active_danang,
+        Place.category == "cafe",
+    ).all()
+    others = db.query(Place).filter(
+        *active_danang,
+        ~Place.category.in_(["tourist_attraction", "restaurant", "cafe"]),
+    ).all()
 
     # Fallback nếu thiếu dữ liệu
-    all_places = db.query(Place).filter(Place.is_active == True).all()
+    all_places = db.query(Place).filter(*active_danang).all()
 
     if forecast and not forecast.get("is_stale"):
         forecast_dates = {row.get("date") for row in forecast.get("daily", [])}
@@ -599,7 +613,7 @@ def replace_itinerary_items(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).first()
+    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).with_for_update().first()
     if not itinerary:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lịch trình")
     if itinerary.user_id != current_user.id:
@@ -607,13 +621,29 @@ def replace_itinerary_items(
     if any(item.day_number > itinerary.total_days for item in data.items):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ngày trong lịch trình vượt quá thời lượng chuyến đi")
 
-    place_ids = {item.place_id for item in data.items if item.place_id is not None}
-    places = {
-        place.id: place
-        for place in db.query(Place).filter(Place.id.in_(place_ids)).all()
-    } if place_ids else {}
-    if place_ids - places.keys():
+    requested_counts = Counter(item.place_id for item in data.items if item.place_id is not None)
+    eligible = (Place.is_active.is_(True) & in_danang_filter(Place)).label("eligible")
+    place_rows = (
+        db.query(Place, eligible).filter(Place.id.in_(tuple(requested_counts))).all()
+        if requested_counts else []
+    )
+    places = {place.id: place for place, _ in place_rows}
+    if requested_counts.keys() - places.keys():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Địa điểm không tồn tại")
+
+    restricted_ids = {place.id for place, allowed in place_rows if not allowed}
+    if restricted_ids:
+        saved_counts = Counter(
+            place_id for (place_id,) in db.query(ItineraryItem.place_id).filter(
+                ItineraryItem.itinerary_id == itinerary.id,
+                ItineraryItem.place_id.in_(restricted_ids),
+            ).all()
+        )
+        if any(requested_counts[place_id] > saved_counts[place_id] for place_id in restricted_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể thêm lượt ghé địa điểm đã ẩn hoặc ngoài Đà Nẵng",
+            )
 
     db.query(ItineraryItem).filter(
         ItineraryItem.itinerary_id == itinerary.id
@@ -733,58 +763,7 @@ def delete_itinerary_item(
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy điểm dừng chân này")
 
-    # Đồng bộ lịch trình AI trước khi xóa địa điểm
-    plan = itinerary.itinerary_data
-
-    if isinstance(plan, dict) and isinstance(plan.get("days"), list):
-        updated_plan = deepcopy(plan)
-        matching_items = []
-
-        for day in updated_plan["days"]:
-            if not isinstance(day, dict):
-                continue
-
-            if day.get("day_number") != item.day_number:
-                continue
-
-            activities = day.get("items", [])
-
-            if not isinstance(activities, list):
-                continue
-
-            for index, activity in enumerate(activities):
-                if not isinstance(activity, dict):
-                    continue
-
-                if activity.get("order") != item.order_index:
-                    continue
-
-                if activity.get("place_id") != item.place_id:
-                    continue
-
-                matching_items.append((day, index))
-
-        # Chỉ cho phép xóa khi xác định đúng một hoạt động
-        if len(matching_items) != 1:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Không thể xác định chính xác hoạt động "
-                    "trong lịch trình AI. Dữ liệu chưa bị xóa."
-                )
-            )
-
-        matched_day, matched_index = matching_items[0]
-        matched_day["items"].pop(matched_index)
-
-        # Cập nhật JSON nhưng giữ nguyên metadata khác
-        itinerary.itinerary_data = updated_plan
-
-    # Xóa bản ghi địa điểm trong Database
     db.delete(item)
     db.commit()
 
-    return {
-        "status": "success",
-        "message": f"Đã xóa điểm dừng chân {item_id}"
-    }
+    return {"status": "success", "message": f"Đã xóa điểm dừng chân {item_id}"}

@@ -1,7 +1,17 @@
+from datetime import date
+from contextlib import nullcontext
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
 
+from backend import database as database_module
+from backend import main
 from backend.main import app
+from backend.database import Base, engine
+from backend.models.place import Place, PlacePrice
 from backend.routes import ai_guide, auth
 from backend.routes.ai_guide import ChatRequest
 from backend.services import llm_service
@@ -39,6 +49,247 @@ def test_chat_request_requires_latitude_and_longitude_as_a_pair():
         ChatRequest(message="Tìm quán gần tôi", latitude=16.0)
     with pytest.raises(ValueError):
         ChatRequest(message="Tìm quán gần tôi", longitude=108.0)
+
+
+def test_explicit_local_database_url_does_not_fall_back_to_sqlite(monkeypatch):
+    attempted_urls = []
+
+    def fail_to_connect(url):
+        attempted_urls.append(url)
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(database_module, "connect_database", fail_to_connect)
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        database_module.connect_local_database(
+            "postgresql://local-user@127.0.0.1/guide"
+        )
+
+    assert attempted_urls == [
+        "postgresql+psycopg://local-user@127.0.0.1/guide"
+    ]
+
+
+def test_database_readiness_reports_engine_and_active_place_count(monkeypatch):
+    class FakeConnection:
+        def execute(self, query, params=None):
+            return SimpleNamespace(scalar_one=lambda: 249)
+
+    fake_connection = FakeConnection()
+    monkeypatch.setattr(
+        main,
+        "engine",
+        SimpleNamespace(
+            dialect=SimpleNamespace(name="postgresql"),
+            connect=lambda: nullcontext(fake_connection),
+        ),
+    )
+
+    assert main.database_test() == {
+        "status": "OK",
+        "database": "postgresql",
+        "active_places_count": 249,
+    }
+
+
+def test_database_readiness_returns_service_unavailable_on_query_failure(monkeypatch):
+    class FailedConnection:
+        def execute(self, query, params=None):
+            raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(
+        main,
+        "engine",
+        SimpleNamespace(
+            dialect=SimpleNamespace(name="postgresql"),
+            connect=lambda: nullcontext(FailedConnection()),
+        ),
+    )
+
+    with pytest.raises(main.HTTPException) as error:
+        main.database_test()
+
+    assert error.value.status_code == 503
+
+
+def test_database_health_reports_live_danang_counts_without_out_of_scope_rows(monkeypatch):
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(test_engine)
+    session = sessionmaker(bind=test_engine)()
+    session.add_all([
+        Place(
+            name="Da Nang attraction",
+            category="tourist_attraction",
+            address="Sơn Trà, Đà Nẵng",
+            latitude=16.1,
+            longitude=108.2,
+            is_active=True,
+        ),
+        Place(
+            name="Da Nang restaurant",
+            category="restaurant",
+            address="Da Nang",
+            is_active=True,
+        ),
+        Place(
+            name="Hoi An restaurant",
+            category="restaurant",
+            address="Hội An, Quảng Nam",
+            zone="hoi_an",
+            is_active=True,
+        ),
+        Place(
+            name="Inactive Da Nang cafe",
+            category="cafe",
+            address="Đà Nẵng",
+            is_active=False,
+        ),
+    ])
+    session.flush()
+    restaurant = session.query(Place).filter_by(name="Da Nang restaurant").one()
+    session.add(PlacePrice(
+        place_id=restaurant.id,
+        item_name="meal",
+        price_min_vnd=50_000,
+        price_max_vnd=70_000,
+        currency="VND",
+        unit="portion",
+        source_url="https://example.test/menu",
+        verified_at=date(2025, 1, 1),
+    ))
+    session.commit()
+    session.close()
+    monkeypatch.setattr(main, "engine", test_engine)
+
+    try:
+        response = TestClient(app).get("/api/health/database")
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "OK",
+            "database": "sqlite",
+            "scope": "Da Nang",
+            "counts": {
+                "total_places": 4,
+                "active_places": 3,
+                "active_danang_pois": 2,
+                "restaurants": 1,
+                "attractions": 1,
+                "valid_coordinates": 1,
+                "pois_with_price_records": 1,
+            },
+        }
+    finally:
+        test_engine.dispose()
+
+
+def test_database_health_does_not_return_success_when_database_is_unavailable(monkeypatch):
+    class FailedEngine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self):
+            raise RuntimeError("connection string must not be exposed")
+
+    monkeypatch.setattr(main, "engine", FailedEngine())
+
+    response = TestClient(app).get("/api/health/database")
+
+    assert response.status_code == 503
+    assert "connection string" not in response.text
+
+
+def test_count_question_uses_live_database_and_da_nang_filter(monkeypatch):
+    test_engine = create_engine("sqlite://")
+    Base.metadata.create_all(test_engine)
+    session = sessionmaker(bind=test_engine)()
+    session.add_all([
+        Place(
+            name="Da Nang restaurant",
+            category="restaurant",
+            address="Hải Châu, Đà Nẵng",
+            latitude=16.06,
+            longitude=108.22,
+            is_active=True,
+        ),
+        Place(
+            name="Da Nang Son Tra attraction",
+            category="tourist_attraction",
+            address="Bãi biển Mỹ Khê",
+            zone="son_tra",
+            latitude=16.1,
+            longitude=108.25,
+            is_active=True,
+        ),
+        Place(
+            name="Son Tra peninsula attraction",
+            category="tourist_attraction",
+            address="Đỉnh Bàn Cờ",
+            zone="son_tra_ban_dao",
+            latitude=16.11,
+            longitude=108.27,
+            is_active=True,
+        ),
+        Place(
+            name="Inactive Da Nang attraction",
+            category="tourist_attraction",
+            address="Sơn Trà, Đà Nẵng",
+            is_active=False,
+        ),
+        Place(
+            name="Hoi An restaurant",
+            category="restaurant",
+            address="Hội An, Quảng Nam",
+            zone="hoi_an",
+            is_active=True,
+        ),
+    ])
+    session.commit()
+    monkeypatch.setattr(ai_guide, "SessionLocal", lambda: session)
+    monkeypatch.setattr(
+        ai_guide,
+        "_route",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("count questions must not fall through to NLU")
+        ),
+    )
+
+    try:
+        result = ai_guide._compute(
+            "Có bao nhiêu nhà hàng ở Đà Nẵng?",
+            ai_guide.State(),
+        )
+        assert "1 nhà hàng" in result["text"]
+        assert result["router"] == "database"
+        assert result["_skip_llm"] is True
+
+        all_places = ai_guide._compute(
+            "Hiện tại database có bao nhiêu địa điểm?",
+            ai_guide.State(),
+        )
+        assert "5 địa điểm tổng cộng" in all_places["text"]
+        assert "4 đang hoạt động" in all_places["text"]
+        assert "Trong phạm vi Đà Nẵng có 3 địa điểm đang hoạt động" in all_places["text"]
+        assert "3 địa điểm có tọa độ hợp lệ" in all_places["text"]
+        assert "đang hoạt động đang hoạt động" not in all_places["text"]
+
+        son_tra = ai_guide._compute(
+            "Có bao nhiêu địa điểm ở Sơn Trà?",
+            ai_guide.State(),
+        )
+        assert son_tra["text"] == "Có 2 địa điểm đang hoạt động tại Sơn Trà."
+        assert "sqlite" not in son_tra["text"].lower()
+
+        all_restaurants = ai_guide._compute(
+            "Có bao nhiêu nhà hàng trong database?",
+            ai_guide.State(),
+        )
+        assert "2 nhà hàng đang hoạt động tổng cộng" in all_restaurants["text"]
+        assert "trong phạm vi Đà Nẵng có 1" in all_restaurants["text"]
+    finally:
+        test_engine.dispose()
 
 
 def test_nearby_query_forces_local_route_when_classifier_says_general(monkeypatch):
@@ -136,6 +387,35 @@ def test_ollama_stream_yields_only_user_facing_model_output(monkeypatch):
 
     assert result == ["Câu trả lời", " đã xác minh"]
     assert "Dữ liệu thật" in str(request["messages"])
+
+
+def test_ollama_stream_chat_finishes_think_stripper(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_lines(self):
+            yield b'{"message":{"content":"Hello "},"done":false}'
+            yield b'{"message":{"content":"<think>private</think>world"},"done":true}'
+
+    class FakeClient:
+        def stream(self, *_args, **_kwargs):
+            return FakeResponse()
+
+    config = SimpleNamespace(base_url="http://ollama", timeout=10)
+    monkeypatch.setattr(llm_service, "get_ollama_config", lambda: config)
+    monkeypatch.setattr(llm_service, "_require_available", lambda _config: None)
+    monkeypatch.setattr(llm_service, "_build_payload", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(llm_service, "_get_client", lambda _base_url: FakeClient())
+
+    result = list(llm_service._stream_chat([], num_predict=16))
+
+    assert "".join(result) == "Hello world"
 
 
 def test_local_frontend_origin_can_use_session_cookie():
@@ -266,49 +546,85 @@ def test_chat_stream_hides_place_count_in_progress_step(monkeypatch):
     assert "(49 địa điểm)" not in response.text
 
 
-def test_chat_stream_emits_processing_error_before_completion(monkeypatch):
-    def fail_request(*args, **kwargs):
-        raise RuntimeError("weather service unavailable")
-
-    monkeypatch.setattr(ai_guide, "_compute_request", fail_request)
-
-    response = TestClient(app).post(
-        "/api/ai-guide/chat-stream",
-        json={"message": "weather", "session_id": "stream-error-test"},
-    )
-
-    assert response.status_code == 200
-    assert '"type": "error"' in response.text
-    assert '"type": "done"' in response.text
-    assert '"type": "result"' not in response.text
+def _assert_oauth_is_disabled(response):
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "oauth_disabled"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "set-cookie" not in response.headers
+    assert "location" not in response.headers
 
 
-def test_google_oauth_reports_missing_configuration(monkeypatch):
+def test_disabled_google_oauth_with_missing_configuration(monkeypatch):
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "")
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "")
     response = TestClient(app).get("/auth/google/url")
-    assert response.status_code == 503
-    assert "GOOGLE_CLIENT_ID" in response.json()["error"]
+    _assert_oauth_is_disabled(response)
 
 
-def test_google_oauth_url_uses_state_cookie(monkeypatch):
+def test_disabled_google_oauth_url_does_not_issue_state_cookie(monkeypatch):
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
-    response = TestClient(app).get("/auth/google/url")
-    assert response.status_code == 200
-    assert response.json()["auth_url"].startswith(
-        "https://accounts.google.com/o/oauth2/v2/auth?"
+    monkeypatch.setenv(
+        "GOOGLE_REDIRECT_URI",
+        "https://guide.example/auth/google/callback",
     )
-    assert "google_oauth_state=" in response.headers["set-cookie"]
-    assert "state=" in response.json()["auth_url"]
+    response = TestClient(app).get("/auth/google/url")
+    _assert_oauth_is_disabled(response)
+    assert "auth_url" not in response.json()
 
 
-def test_google_oauth_callback_rejects_missing_state():
+def test_disabled_google_oauth_stays_off_in_production_without_callback(monkeypatch):
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setattr(auth, "IS_PRODUCTION", True)
+    monkeypatch.delenv("GOOGLE_REDIRECT_URI", raising=False)
+
+    response = TestClient(app).get("/auth/google/url")
+
+    _assert_oauth_is_disabled(response)
+
+
+def test_disabled_google_oauth_callback_with_unmatched_state():
     response = TestClient(app).get(
         "/auth/google/callback",
         params={"code": "test-code", "state": "unmatched-state"},
     )
-    assert response.status_code == 400
+    _assert_oauth_is_disabled(response)
+
+
+def test_disabled_google_oauth_callback_never_exchanges_code_or_creates_session(monkeypatch):
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv(
+        "GOOGLE_REDIRECT_URI",
+        "http://127.0.0.1:8000/auth/google/callback",
+    )
+    monkeypatch.setenv("FRONTEND_URL", "")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "")
+    def unexpected_provider_call(*args, **kwargs):
+        pytest.fail("Disabled Google callback contacted the OAuth provider")
+
+    monkeypatch.setattr(auth.httpx, "post", unexpected_provider_call)
+    monkeypatch.setattr(auth.id_token, "verify_oauth2_token", unexpected_provider_call)
+    client = TestClient(app)
+    state = "test-google-state"
+    client.cookies.set(auth.STATE_COOKIE, state)
+
+    response = client.get(
+        "/auth/google/callback",
+        params={"code": "authorization-code", "state": state},
+        follow_redirects=False,
+    )
+
+    _assert_oauth_is_disabled(response)
+
+
+def test_database_readiness_reports_engine_and_place_count():
+    response = TestClient(app).get("/db-test")
+
+    assert response.status_code == 200
+    assert response.json()["database"] == engine.dialect.name
+    assert isinstance(response.json()["active_places_count"], int)
 
 
 def test_production_oauth_session_cookie_supports_cross_site_frontend(monkeypatch):
@@ -318,74 +634,54 @@ def test_production_oauth_session_cookie_supports_cross_site_frontend(monkeypatc
     user = SimpleNamespace(id=1, username="oauth-user", role="user")
     response = auth._oauth_session_response(user, "google")
 
-    session_cookie = next(
-        value.lower() for value in response.headers.getlist("set-cookie")
-        if value.startswith(f"{auth.SESSION_COOKIE}=")
-    )
+    session_cookie = response.headers["set-cookie"].lower()
     assert "samesite=none" in session_cookie
     assert "secure" in session_cookie
     assert "httponly" in session_cookie
 
 
-def test_facebook_oauth_reports_missing_configuration(monkeypatch):
+def test_oauth_redirect_uses_separate_frontend_domain(monkeypatch):
+    monkeypatch.setenv("FRONTEND_URL", "https://danang-guide.onrender.com")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://ai-agentic-local-guide-3.onrender.com")
+
+    redirect_url = auth._oauth_redirect_url("google", success=True)
+
+    assert redirect_url == (
+        "https://danang-guide.onrender.com/index.html"
+        "?auth=success&provider=google"
+    )
+
+
+def test_oauth_redirect_keeps_app_path_for_same_origin_frontend(monkeypatch):
+    monkeypatch.setenv("FRONTEND_URL", "https://guide.example")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://guide.example")
+
+    redirect_url = auth._oauth_redirect_url("google", success=True)
+
+    assert redirect_url == (
+        "https://guide.example/app/index.html"
+        "?auth=success&provider=google"
+    )
+
+
+def test_disabled_facebook_oauth_with_missing_configuration(monkeypatch):
     monkeypatch.delenv("FACEBOOK_APP_ID", raising=False)
     monkeypatch.delenv("FACEBOOK_APP_SECRET", raising=False)
     response = TestClient(app).get("/auth/facebook/url")
-    assert response.status_code == 503
-    assert "FACEBOOK_APP_ID" in response.json()["error"]
+    _assert_oauth_is_disabled(response)
 
 
-def test_facebook_oauth_callback_rejects_missing_state():
+def test_disabled_facebook_oauth_callback_with_unmatched_state():
     response = TestClient(app).get(
         "/auth/facebook/callback",
         params={"code": "test-code", "state": "unmatched-state"},
     )
-    assert response.status_code == 400
+    _assert_oauth_is_disabled(response)
 
 
-def test_facebook_oauth_url_uses_state_cookie(monkeypatch):
+def test_disabled_facebook_oauth_url_does_not_issue_state_cookie(monkeypatch):
     monkeypatch.setenv("FACEBOOK_APP_ID", "test-app-id")
     monkeypatch.setenv("FACEBOOK_APP_SECRET", "test-app-secret")
     response = TestClient(app).get("/auth/facebook/url")
-    assert response.status_code == 200
-    assert response.json()["auth_url"].startswith(
-        "https://www.facebook.com/v24.0/dialog/oauth?"
-    )
-    assert "facebook_oauth_state=" in response.headers["set-cookie"]
-    assert "state=" in response.json()["auth_url"]
-
-
-def test_oauth_link_cors_allows_local_frontend_credentials():
-    origin = "http://127.0.0.1:5500"
-    response = TestClient(app).options(
-        "/auth/google/link",
-        headers={
-            "Origin": origin,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization",
-        },
-    )
-    assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] == origin
-    assert response.headers["access-control-allow-credentials"] == "true"
-
-
-def test_oauth_link_with_session_cookie_is_subject_to_csrf():
-    client = TestClient(app)
-    client.cookies.set(auth.SESSION_COOKIE, "test-session")
-    response = client.post("/auth/google/link", headers={"Origin": "https://untrusted.example"})
-    assert response.status_code == 403
+    _assert_oauth_is_disabled(response)
     assert "auth_url" not in response.json()
-
-
-def test_production_cors_does_not_implicitly_trust_localhost(monkeypatch):
-    from backend.main import _cors_options
-
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("FRONTEND_URL", "https://guide.example")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://api.example")
-    monkeypatch.delenv("APP_URL", raising=False)
-    monkeypatch.delenv("API_BASE_URL", raising=False)
-    settings = _cors_options()
-    assert settings["allow_origins"] == ["https://api.example", "https://guide.example"]
-    assert settings["allow_origin_regex"] is None

@@ -6,11 +6,11 @@
 
 :root {
     /* Brand Colors */
-    --primary: #0d9488;
-    --primary-dark: #0f766e;
-    --primary-light: #f0fdfa;
-    --primary-border: #99f6e4;
-    --primary-glow: rgba(13, 148, 136, 0.22);
+    --primary: #0969c4;
+    --primary-dark: #0b1f33;
+    --primary-light: #eff6ff;
+    --primary-border: #93c5fd;
+    --primary-glow: rgba(9, 105, 196, 0.22);
 
     --accent: #f59e0b;
     --accent-light: #fef3c7;
@@ -28,8 +28,8 @@
     --text-subtle: #94a3b8;
 
     /* Semantic States */
-    --success: #10b981;
-    --success-bg: #ecfdf5;
+    --success: #0969c4;
+    --success-bg: #eff6ff;
     --danger: #ef4444;
     --danger-bg: #fef2f2;
     --warning: #f59e0b;

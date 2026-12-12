@@ -4,6 +4,7 @@ from sqlalchemy import select, case
 
 from backend.database import SessionLocal
 from backend.models.place import Place
+from backend.services.place_repo import in_danang_filter
 
 
 @tool
@@ -13,7 +14,7 @@ def search_places(
     max_price: int = 5,
 ) -> list[dict]:
     """
-    Search tourist places in Da Nang from the MySQL database.
+    Search tourist places in Da Nang from the application database.
 
     Args:
         keyword: Keyword to search in place names.
@@ -40,7 +41,8 @@ def search_places(
 
     try:
         query = select(Place).where(
-            Place.is_active.is_(True)
+            Place.is_active.is_(True),
+            in_danang_filter(Place),
         )
 
         # Search by place name.

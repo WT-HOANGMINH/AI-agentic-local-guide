@@ -3,6 +3,7 @@ import re
 
 _THINK_BLOCK = re.compile(r"<think(?:ing)?(?:\s[^>]*)?>.*?</think(?:ing)?\s*>", re.IGNORECASE | re.DOTALL)
 _OPEN_THINK = re.compile(r"<think(?:ing)?(?:\s[^>]*)?>", re.IGNORECASE)
+_THINK_TAG = re.compile(r"</?think(?:ing)?\s*>", re.IGNORECASE)
 _SCRIPT_BLOCK = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
@@ -40,11 +41,11 @@ class ThinkStripper:
 
             start = re.search(r"<think(?:ing)?(?:\s[^>]*)?>", self._buffer, re.IGNORECASE)
             if start is None:
-                output += strip_think(self._buffer)
+                output += _THINK_TAG.sub("", self._buffer)
                 self._buffer = ""
                 return output
 
-            output += strip_think(self._buffer[:start.start()])
+            output += _THINK_TAG.sub("", self._buffer[:start.start()])
             self._buffer = self._buffer[start.end():]
             self._in_think = True
 
@@ -53,7 +54,7 @@ class ThinkStripper:
     def finish(self) -> str:
         if self._in_think:
             return ""
-        return strip_think(self._buffer)
+        return _THINK_TAG.sub("", self._buffer)
 
 
 def shorten(text: str, max_chars: int) -> str:

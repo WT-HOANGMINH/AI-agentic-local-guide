@@ -16,6 +16,11 @@ class PlaceBase(BaseModel):
     activities: list[str] | None = None
     ticket_info: str | None = Field(default=None, max_length=255)
     ticket_source_url: str | None = Field(default=None, max_length=500)
+    estimated_price_vnd_min: int | None = None
+    estimated_price_vnd_max: int | None = None
+    estimated_price_label: str | None = None
+    estimated_price_text: str | None = None
+    price_source_status: str | None = None
 
 
 class PlaceCreate(PlaceBase):

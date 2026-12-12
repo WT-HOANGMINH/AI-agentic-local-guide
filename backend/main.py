@@ -8,15 +8,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.database import engine, Base
 from backend.models.user import User
-from backend.models.place import Place
+from backend.models.place import Place, PlacePrice
 from backend.models.preference import UserPreference
 from backend.models.itinerary import Itinerary, ItineraryItem
 from backend.models.favorite import Favorite
 from backend.services.itinerary_migration import ensure_itinerary_data_column
+from backend.services import place_repo
 
 from backend.routes.auth import router as auth_router
 from backend.routes.users import router as users_router
@@ -49,17 +51,28 @@ app = FastAPI(
 )
 
 
-def _configured_https_origins():
+def _is_production():
+    return os.getenv("APP_ENV", "development").lower() == "production"
+
+
+def _configured_origins(*, https_only=False):
+    allowed_schemes = {"https"} if https_only else {"http", "https"}
     origins = set()
     for variable in ("FRONTEND_URL", "PUBLIC_ORIGIN", "APP_URL", "API_BASE_URL"):
         configured_url = os.getenv(variable, "").strip()
         if not configured_url:
             continue
 
-        parsed = urlsplit(configured_url)
+        try:
+            parsed = urlsplit(configured_url)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            continue
+
         if (
-            parsed.scheme not in {"http", "https"}
-            or not parsed.hostname
+            parsed.scheme not in allowed_schemes
+            or not hostname
             or parsed.username
             or parsed.password
             or parsed.query
@@ -67,12 +80,10 @@ def _configured_https_origins():
         ):
             continue
 
-        hostname = parsed.hostname.lower()
         if ":" in hostname:
             hostname = f"[{hostname}]"
 
-        scheme = parsed.scheme.lower()
-        port = parsed.port
+        scheme = parsed.scheme
         default_port = 443 if scheme == "https" else 80
         origin = (
             f"{scheme}://{hostname}"
@@ -95,10 +106,8 @@ async def csrf_origin_guard(request: Request, call_next):
 
     if request.method in unsafe_methods and session_cookie:
 
-        app_env = os.getenv("APP_ENV", "development").strip().lower()
-
-        if app_env == "production":
-            allowed_origins = _configured_https_origins()
+        if _is_production():
+            allowed_origins = _configured_origins(https_only=True)
         else:
             allowed_origins = {
                 "http://127.0.0.1:5500",
@@ -220,32 +229,19 @@ async def global_unhandled_exception_handler(
 # CORS Configuration
 # ==============================================================
 
-_LOCAL_CORS_ORIGINS = [
-    "http://127.0.0.1:5500",
-    "http://localhost:5500",
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
-    "http://127.0.0.1:3000",
-    "http://localhost:3000",
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-    "http://127.0.0.1:8080",
-    "http://localhost:8080",
-]
-
-
-def _cors_options():
-    origins = _configured_https_origins()
-    if os.getenv("APP_ENV", "development").strip().lower() == "production":
-        return {"allow_origins": sorted(origins), "allow_origin_regex": None}
+def _cors_origin_options():
+    production = _is_production()
     return {
-        "allow_origins": sorted(origins.union(_LOCAL_CORS_ORIGINS)),
-        "allow_origin_regex": r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+        "allow_origins": sorted(_configured_origins(https_only=production)),
+        "allow_origin_regex": (
+            None if production else r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
+        ),
     }
+
 
 app.add_middleware(
     CORSMiddleware,
-    **_cors_options(),
+    **_cors_origin_options(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -295,13 +291,31 @@ if os.path.isdir(frontend_dir):
 # Initialize Database and Seed Demo Data
 # ==============================================================
 
+def _verify_production_database():
+    target = "connection"
+    try:
+        with engine.connect() as connection:
+            for table in Base.metadata.sorted_tables:
+                target = table.name
+                connection.execute(select(table).limit(0))
+    except SQLAlchemyError:
+        raise RuntimeError(f"Production database readiness check failed ({target}).") from None
+
+
 @app.on_event("startup")
 def startup_event():
+    production = _is_production()
     try:
         import threading
         from backend.services.llm_service import warmup_ollama
 
+        if production:
+            _verify_production_database()
+            print("Production database schema is readable.")
+
         threading.Thread(target=warmup_ollama, daemon=True).start()
+        if production:
+            return
 
         Base.metadata.create_all(bind=engine)
         ensure_itinerary_data_column(engine)
@@ -355,10 +369,8 @@ def startup_event():
         finally:
             db.close()
 
-    
     except Exception as error:
-        # Production phai dung neu khoi tao database that bai
-        if os.getenv("APP_ENV", "development").lower() == "production":
+        if production:
             raise
 
         # Local: hien thi canh bao de debug
@@ -392,7 +404,7 @@ def health():
     }
 
 # ==============================================================
-# MySQL Connection Test
+# Database Connection Test
 # ==============================================================
 
 @app.get("/db-test")
@@ -400,22 +412,95 @@ def database_test():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+            active_places_count = connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM places "
+                    "WHERE is_active = :is_active"
+                ),
+                {"is_active": True},
+            ).scalar_one()
 
         return {
             "status": "OK",
-            "database": "MySQL connected successfully",
+            "database": engine.dialect.name,
+            "active_places_count": active_places_count,
         }
 
     except Exception as error:
-        safe_msg = (
-            str(error)
-            .encode("ascii", "replace")
-            .decode("ascii")
+        print(
+            "[Database] Readiness check failed:",
+            type(error).__name__,
         )
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to query the application database.",
+        ) from error
 
-        print(f"Database connection error: {safe_msg}")
+
+@app.get("/api/health/database")
+def database_health():
+    """Report live database counts without exposing connection details."""
+    active_danang = (
+        Place.is_active.is_(True),
+        place_repo.in_danang_filter(Place),
+    )
+    try:
+        with engine.connect() as connection:
+            total_places = connection.execute(
+                select(func.count(Place.id))
+            ).scalar_one()
+            active_places = connection.execute(
+                select(func.count(Place.id)).where(Place.is_active.is_(True))
+            ).scalar_one()
+            danang_active = connection.execute(
+                select(func.count(Place.id)).where(*active_danang)
+            ).scalar_one()
+            restaurants = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.category == "restaurant",
+                )
+            ).scalar_one()
+            attractions = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.category == "tourist_attraction",
+                )
+            ).scalar_one()
+            valid_coordinates = connection.execute(
+                select(func.count(Place.id)).where(
+                    *active_danang,
+                    Place.latitude.between(-90, 90),
+                    Place.longitude.between(-180, 180),
+                )
+            ).scalar_one()
+            with_prices = connection.execute(
+                select(func.count(func.distinct(Place.id)))
+                .select_from(Place)
+                .join(PlacePrice, PlacePrice.place_id == Place.id)
+                .where(*active_danang)
+            ).scalar_one()
 
         return {
-            "status": "ERROR",
-            "message": "Unable to connect to the database",
+            "status": "OK",
+            "database": engine.dialect.name,
+            "scope": "Da Nang",
+            "counts": {
+                "total_places": total_places,
+                "active_places": active_places,
+                "active_danang_pois": danang_active,
+                "restaurants": restaurants,
+                "attractions": attractions,
+                "valid_coordinates": valid_coordinates,
+                "pois_with_price_records": with_prices,
+            },
         }
+    except Exception as error:
+        print(
+            "[Database] Diagnostics failed:",
+            type(error).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database diagnostics are unavailable.",
+        ) from error

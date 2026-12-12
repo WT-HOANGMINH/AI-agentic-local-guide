@@ -4,9 +4,10 @@ services:
     name: danang-guide
     runtime: python
     plan: free
-    branch: main
+    branch: hiep
 
     buildCommand: |
+      set -e
       pip install -r requirements.txt
       python training/src/train_intent_v2.py --final
       python training/src/generate_slots.py
@@ -18,8 +19,9 @@ services:
       uvicorn backend.main:app
       --host 0.0.0.0
       --port $PORT
+    healthCheckPath: /api/health/database
 
-    autoDeployTrigger: checksPass
+    autoDeployTrigger: 'off'
 
     envVars:
       - key: PYTHON_VERSION
@@ -37,29 +39,8 @@ services:
       - key: DATABASE_URL
         sync: false
 
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
-
-      - key: GOOGLE_REDIRECT_URI
-        sync: false
-
       - key: FRONTEND_URL
         sync: false
-
-      - key: FACEBOOK_APP_ID
-        sync: false
-
-      - key: FACEBOOK_APP_SECRET
-        sync: false
-
-      - key: FACEBOOK_REDIRECT_URI
-        sync: false
-
-      - key: FACEBOOK_GRAPH_VERSION
-        value: v24.0
 
       - key: OLLAMA_BASE_URL
         sync: false

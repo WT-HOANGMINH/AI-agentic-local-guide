@@ -6,6 +6,8 @@ from sqlalchemy.pool import StaticPool
 from backend.auth_utils import get_current_user
 from backend.database import Base, get_db
 from backend.main import app
+from backend.models.itinerary import Itinerary, ItineraryItem
+from backend.models.place import Place
 from backend.models.user import User
 
 
@@ -116,4 +118,69 @@ def test_chat_itinerary_is_saved_with_structured_plan_and_items():
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
         test_session.close()
+        engine.dispose()
+
+
+def test_replace_items_preserves_existing_restricted_stops_without_adding_more(monkeypatch):
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine)
+
+    def override_db():
+        with sessions() as db:
+            yield db
+
+    try:
+        with sessions.begin() as db:
+            owner = User(
+                username="saved-stops-test",
+                email="saved-stops@example.invalid",
+                password="test-password",
+            )
+            saved_stops = [
+                Place(name="Saved hidden stop", address="Đà Nẵng", category="tourist_attraction", is_active=False),
+                Place(name="Saved outside stop", address="Hội An", category="tourist_attraction", is_active=True),
+            ]
+            available = Place(name="Available stop", address="Đà Nẵng", category="tourist_attraction", is_active=True)
+            restricted = Place(name="New hidden stop", address="Đà Nẵng", category="tourist_attraction", is_active=False)
+            itinerary = Itinerary(title="Saved itinerary", user=owner)
+            db.add_all([itinerary, *saved_stops, available, restricted])
+            db.flush()
+            url = f"/itineraries/{itinerary.id}/items"
+            owner_id = owner.id
+            saved_ids = [stop.id for stop in saved_stops]
+            new_available_id = available.id
+            new_restricted_id = restricted.id
+            db.add_all([
+                ItineraryItem(itinerary_id=itinerary.id, place_id=place_id, order_index=order)
+                for order, place_id in enumerate(saved_ids, 1)
+            ])
+
+        monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+        monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: User(id=owner_id))
+        client = TestClient(app)
+        payload = [
+            {"place_id": place_id, "day_number": 1, "order_index": order, "notes": "Updated"}
+            for order, place_id in enumerate([*saved_ids, new_available_id], 1)
+        ]
+
+        response = client.put(url, json={"items": payload})
+        assert response.status_code == 200, response.text
+        snapshot = response.json()
+        assert [item["place_id"] for item in snapshot["items"]] == [*saved_ids, new_available_id]
+        assert snapshot["itinerary_data"]["days"][0]["items"][0]["title"] == "Saved hidden stop"
+
+        for forbidden in (saved_ids[0], new_restricted_id):
+            extra_item = {"place_id": forbidden, "day_number": 1, "order_index": 4}
+            rejected = client.put(url, json={"items": [*payload, extra_item]})
+            assert rejected.status_code == 400
+
+        unchanged = client.get(url.removesuffix("/items"))
+        assert unchanged.status_code == 200
+        assert unchanged.json() == snapshot
+    finally:
         engine.dispose()

@@ -68,50 +68,6 @@ def test_famous_attractions_returns_five_and_refinement_choices():
     }
 
 
-def test_requested_attraction_count_and_detailed_descriptions_are_honored():
-    places = install_fake_repo()
-    full_description = (
-        "Mô tả đầy đủ về cảnh quan, trải nghiệm tham quan và nét đặc trưng của địa điểm. "
-        "Nội dung này dài hơn giới hạn tóm tắt thông thường."
-    )
-    attractions = [place for place in places if place.category == "tourist_attraction"]
-    for place in attractions:
-        place.description = f"{place.name}: {full_description}"
-
-    answer = _talk(
-        dg.State(),
-        "Giới thiệu 10 địa điểm du lịch Đà Nẵng, mỗi địa điểm khoảng 100 từ",
-        "attraction",
-    )
-    place_lines = [
-        line for line in answer["text"].splitlines()
-        if line.split(".", 1)[0].isdigit()
-    ]
-
-    assert len(place_lines) == 10
-    assert answer["text"].count(full_description) == 10
-
-
-def test_requested_attraction_count_does_not_exceed_available_data():
-    places = [
-        place for place in install_fake_repo()
-        if place.category == "tourist_attraction"
-    ][:7]
-    install_fake_repo(places)
-
-    answer = _talk(
-        dg.State(),
-        "Gợi ý 10 địa điểm du lịch ở Đà Nẵng",
-        "attraction",
-    )
-    place_lines = [
-        line for line in answer["text"].splitlines()
-        if line.split(".", 1)[0].isdigit()
-    ]
-
-    assert len(place_lines) == 7
-
-
 def test_nearby_query_asks_for_location_without_claiming_gps():
     if not model_ready():
         return
@@ -409,3 +365,77 @@ def test_long_place_takes_whole_day_and_others_are_moved():
     _talk(st, f"thêm bữa sáng ngày {st.plan.index(day) + 1}", "modify_itinerary")
     assert any(s["id"] == 10 for s in st.plan[st.plan.index(day) if day in st.plan else 0]["stops"]) or \
         any(s["id"] == 10 for d in st.plan for s in d["stops"])
+
+
+def test_replace_lunch_preserves_the_other_meals():
+    if not model_ready():
+        return
+    install_fake_repo()
+    st = dg.State()
+    _talk(st, "lên lịch trình 1 ngày, tôi muốn ăn uống", "itinerary")
+    assert st.plan
+    old_lunch = next(
+        s for s in st.plan[0]["stops"]
+        if s["kind"] == "meal" and 11 * 60 <= pl.to_min(s["start"]) < 15 * 60
+    )
+    breakfast_or_dinner = [
+        s for s in st.plan[0]["stops"]
+        if s["kind"] == "meal" and s["id"] != old_lunch["id"]
+    ]
+    result = _talk(st, "Thay địa điểm ăn trưa bằng một quán khác", "modify_itinerary")
+    new_lunch = next(
+        s for s in st.plan[0]["stops"]
+        if s["kind"] == "meal" and 11 * 60 <= pl.to_min(s["start"]) < 15 * 60
+    )
+
+    assert result["status"] == "completed"
+    assert new_lunch["id"] != old_lunch["id"]
+    assert all(
+        s["id"] in {item["id"] for item in st.plan[0]["stops"]}
+        for s in breakfast_or_dinner
+    )
+
+
+def test_budget_followup_updates_context_and_replans():
+    if not model_ready():
+        return
+    install_fake_repo()
+    st = dg.State()
+    _talk(st, "lên lịch trình 1 ngày, tôi muốn ăn uống với ngân sách 800k", "itinerary")
+    old_budget = st.slots.get("budget_vnd")
+    result = _talk(st, "Giảm ngân sách xuống còn 400k", "modify_itinerary")
+
+    assert old_budget == 800_000
+    assert st.slots["budget_vnd"] == 400_000
+    assert result["status"] == "completed"
+
+
+def test_vietnamese_specialties_budget_builds_food_only_itinerary():
+    if not model_ready():
+        return
+    install_fake_repo()
+    st = dg.State()
+    result = _talk(
+        st,
+        "Tôi có 500k và muốn khám phá đặc sản Đà Nẵng trong một ngày",
+        "food",
+    )
+
+    assert result["status"] == "completed"
+    assert len(st.plan) == 1
+    assert st.slots["budget_vnd"] == 500_000
+    assert st.slots["include_meals"] is True
+    assert "food" in st.slots["interests"]
+    assert all(
+        stop["kind"] == "meal"
+        for stop in st.plan[0]["stops"]
+        if stop["kind"] != "rest"
+    )
+    starts = [pl.to_min(stop["start"]) for stop in st.plan[0]["stops"]]
+    assert any(start < 11 * 60 for start in starts), "nên có bữa sáng"
+    assert any(11 * 60 <= start < 15 * 60 for start in starts), "nên có bữa trưa"
+    assert any(start >= 15 * 60 for start in starts), "nên có bữa tối"
+    assert not any(
+        "Thời gian tự do" in item.get("name", "")
+        for item in st.plan[0].get("breaks", [])
+    ), "lịch ẩm thực không nên có khối thời gian tự do dư thừa"

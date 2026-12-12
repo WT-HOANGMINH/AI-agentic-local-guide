@@ -40,7 +40,7 @@
 | **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 |
 | **AI / Agent** | Mô hình intent Scikit-learn đã huấn luyện, TF-IDF ranker, Ollama cục bộ và planner nội bộ |
 | **Bảo mật** | JWT (python-jose), Bcrypt |
-| **Cơ sở dữ liệu** | PostgreSQL cho production; MySQL hoặc SQLite cho local |
+| **Cơ sở dữ liệu** | PostgreSQL bắt buộc cho production; SQLite mặc định khi chạy local |
 | **Frontend** | Vanilla HTML5/CSS3, JavaScript ES Modules (Kiến trúc Module hóa) |
 | **Bản đồ** | Leaflet.js, OpenStreetMap Tiles |
 
@@ -57,7 +57,7 @@ agentic-ai-local-guide/
 │   ├── services/           # Business logic (auth_service, etc.)
 │   ├── agent.py            # LangGraph ReAct AI Agent với công cụ tra cứu địa điểm & thời tiết
 │   ├── auth_utils.py       # Middleware xác thực JWT, phân quyền get_current_user & require_admin
-│   ├── database.py         # Cấu hình engine kết nối DB (Tự động fallback MySQL -> SQLite)
+│   ├── database.py         # PostgreSQL production; SQLite local
 │   └── main.py             # Entrypoint khởi tạo FastAPI, CORS, Exception Handlers & Seeder
 ├── frontend/
 │   ├── css/                # CSS tách module (base.css, topbar.css, search.css, map.css, modal.css, toast.css)
@@ -77,7 +77,7 @@ agentic-ai-local-guide/
 * **Hệ điều hành**: Windows 10/11, macOS, hoặc Linux.
 * **Python**: Phiên bản `3.10` trở lên (Đã kiểm thử hoạt động hoàn hảo trên Python 3.11 & Python 3.13).
 * **Trình duyệt**: Chrome, Edge, Firefox, Brave phiên bản mới nhất.
-* *(Tùy chọn)*: **MySQL / XAMPP** (Nếu không bật MySQL, hệ thống sẽ tự động dùng SQLite có sẵn).
+* *(Tùy chọn)*: MySQL cho môi trường local nếu đã cài driver và cấu hình `DATABASE_URL`.
 
 ---
 
@@ -142,38 +142,29 @@ Mở file `.env` và cập nhật các thông số (nếu có):
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen3:1.7b
 
-# Cấu hình kết nối MySQL (Nếu MySQL không bật, Backend sẽ tự động dùng SQLite: local_guide.db)
-DATABASE_URL=mysql+pymysql://root:1234@localhost:3306/agentic_local_guide
+# Local mặc định dùng SQLite khi không có DATABASE_URL.
+# Nếu đã đặt DATABASE_URL nhưng kết nối lỗi, ứng dụng dừng thay vì âm thầm chuyển về SQLite.
+# Production bắt buộc dùng PostgreSQL bền vững qua biến môi trường trên Render.
+# DATABASE_URL=postgresql://...
 
 # Khóa bí mật mã hóa JWT
-SECRET_KEY=agentic-ai-local-guide-secret-key-2026
+SECRET_KEY=
 ```
 
 > [!NOTE]
-> Chat chính `/api/ai-guide/chat-stream` dùng mô hình Scikit-learn để định tuyến ý định và xếp hạng địa điểm, Ollama để hiểu ngữ cảnh/bổ sung diễn đạt, và dialogue/planner cục bộ để tạo dữ liệu đã xác minh. Khi Ollama không khả dụng, hệ thống dùng kết quả dialogue cục bộ. Địa điểm, giá và dữ kiện địa phương chỉ được khẳng định khi có dữ liệu xác minh. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**. Tài khoản và lịch sử chat đã đăng nhập được lưu trong database; phiên đăng nhập có hiệu lực 7 ngày; production phải dùng PostgreSQL bền vững qua `DATABASE_URL`.
+> Chat chính `/api/ai-guide/chat-stream` truy vấn POI qua database và chỉ đề xuất bản ghi có địa chỉ Đà Nẵng; Hội An/Quảng Nam ngoài phạm vi POI được hỗ trợ. Hỏi số lượng địa điểm/nhà hàng sẽ đếm trực tiếp bản ghi đang hoạt động, không dùng dữ liệu mẫu trong mã. Giá theo ngân sách chỉ lọc được khi database có mức giá VND kèm nguồn và ngày xác minh; nếu chưa có dữ liệu giá, chatbot sẽ nói rõ thay vì suy đoán. Dùng `GET /api/health/database` để xem loại database và các số đếm trực tiếp (tổng bản ghi, POI Đà Nẵng đang hoạt động, nhà hàng, điểm tham quan, tọa độ hợp lệ, POI có bản ghi giá). Endpoint trả `503` khi không thể truy vấn database. Lịch trình do chat tạo có thể lưu vào trang **Lịch trình của tôi**. Tài khoản và lịch sử chat đã đăng nhập được lưu trong database; phiên đăng nhập có hiệu lực 7 ngày; production phải dùng PostgreSQL bền vững qua `DATABASE_URL`.
 
-#### Đăng nhập Google / Facebook (tùy chọn)
+#### Đăng nhập
 
-Tạo OAuth app ở Google Cloud Console và Meta for Developers, sau đó cấu hình các biến môi trường sau trong `.env` (hoặc Environment của Render):
+Đăng ký và đăng nhập bằng email và mật khẩu. Các luồng Google và Facebook đang tạm ngừng ở API và giao diện.
 
-```ini
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/auth/google/callback
-FACEBOOK_APP_ID=
-FACEBOOK_APP_SECRET=
-FACEBOOK_REDIRECT_URI=http://127.0.0.1:8000/auth/facebook/callback
-FRONTEND_URL=http://127.0.0.1:8000
-PUBLIC_ORIGIN=http://127.0.0.1:8000
-```
+#### Cấu hình production trên Render
 
-Để kiểm thử local, mở `http://127.0.0.1:8000/app/login.html`. Dùng cùng một hostname cho trang, API và callback. Đăng ký callback chính xác trên Google Cloud và Meta. Nếu Meta yêu cầu HTTPS cho ứng dụng thử nghiệm, dùng một origin HTTPS dành riêng cho kiểm thử và đăng ký callback cùng origin đó.
+Đặt `APP_ENV=production`, `DATABASE_URL` của Neon PostgreSQL và `SECRET_KEY` ngẫu nhiên trong **Environment** của web service. Startup production kiểm tra schema bằng câu lệnh đọc. Chuẩn bị và kiểm tra schema trên database thử trước mọi thay đổi production đã được duyệt.
 
-Trên Render, đặt `APP_ENV=production`, giữ `SECRET_KEY` mạnh và cấu hình `DATABASE_URL` của PostgreSQL. Đặt cả `FRONTEND_URL` và `PUBLIC_ORIGIN` thành origin HTTPS của dịch vụ. Hai biến `GOOGLE_REDIRECT_URI` và `FACEBOOK_REDIRECT_URI` phải chứa URL HTTPS đầy đủ, kết thúc tương ứng bằng `/auth/google/callback` và `/auth/facebook/callback`. Điền client ID và secret của mỗi nhà cung cấp trong Render Environment. Giữ các secret ngoài Git.
+Nếu FastAPI phục vụ web và API cùng origin, đặt cả `FRONTEND_URL` và `PUBLIC_ORIGIN` thành origin HTTPS của dịch vụ. Khi tách dịch vụ, `FRONTEND_URL` là origin HTTPS của frontend và `PUBLIC_ORIGIN` là origin HTTPS của backend. Định nghĩa `window.LOCAL_GUIDE_API_BASE` với origin backend trước khi tải `js/config.js` ở frontend. Chỉ dùng dịch vụ backend chạy đúng bản đã duyệt.
 
-Người đã có tài khoản DaNangGuide đăng nhập bằng phương thức hiện tại, bấm tên tài khoản trên thanh điều hướng rồi chọn liên kết Google hoặc Facebook. OAuth nhận diện các lượt đăng nhập sau bằng ID đã xác minh của nhà cung cấp. Nếu tài khoản cũ chỉ dùng đăng nhập mạng xã hội, hãy liên kết khi vẫn còn phiên hợp lệ hoặc dùng quy trình xác minh quyền sở hữu với quản trị viên.
-
-Khi triển khai lần đầu, FastAPI dùng cơ chế khởi động hiện có để tạo bảng `oauth_identities`. Bảng mới lưu liên kết đến `users`; không cần điền dữ liệu cũ theo email hoặc ghi đè tài khoản đã có. Xác nhận bản sao lưu và quyền tạo bảng của tài khoản PostgreSQL trước khi triển khai. Nếu cần rollback ứng dụng, giữ nguyên bảng liên kết và không khôi phục các secret đã lộ.
+Web service dùng nhánh `hiep` trong Blueprint và deploy thủ công. Kiểm tra `/api/health/database` trả HTTP 200 với dialect PostgreSQL và số lượng POI hợp lý sau khi deploy. Nếu cần trả lời bằng Ollama, cấu hình địa chỉ `OLLAMA_BASE_URL` có thể truy cập từ Render và model đã cài.
 
 ---
 

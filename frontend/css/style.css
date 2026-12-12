@@ -6,9 +6,9 @@
 @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap');
 
 :root {
-  --primary: #176b60;
-  --primary-dark: #105348;
-  --heading: #173043;
+  --primary: #0969c4;
+  --primary-dark: #0b1f33;
+  --heading: #111827;
   --text: #465761;
   --muted: #718094;
   --border: #e7eceb;
@@ -67,7 +67,7 @@ body {
   width: 43px;
   height: 43px;
   min-width: 43px;
-  background: #e8f3ef;
+  background: #eff6ff;
   color: var(--primary);
   border-radius: 50%;
 }
@@ -95,12 +95,12 @@ body {
   font-weight: 750;
   line-height: 1.15;
   letter-spacing: -0.8px;
-  color: #193d3a;
+  color: #111827;
   white-space: nowrap;
 }
 
 #site-nav .travel-brand-text strong span {
-  color: #168576;
+  color: #0969c4;
 }
 
 #site-nav .travel-brand-text small {
@@ -283,7 +283,7 @@ body {
 }
 
 .search-icon {
-  color: #087e79;
+  color: #0969c4;
   font-size: 26px;
   flex-shrink: 0;
 }
@@ -319,7 +319,7 @@ body {
 
 .search-button {
   border: none;
-  background: #087f79;
+  background: #0969c4;
   color: #ffffff;
   padding: 17px 28px;
   border-radius: 9px;
@@ -330,7 +330,7 @@ body {
 }
 
 .search-button:hover {
-  background: #056763;
+  background: #0b1f33;
 }
 
 /* ==========================================
@@ -376,7 +376,7 @@ body {
 }
 
 .feature:hover strong {
-  color: #087e79;
+  color: #0969c4;
 }
 
 /* ==========================================
@@ -394,7 +394,7 @@ body {
 }
 
 .view-all {
-  color: #087e79;
+  color: #0969c4;
   font-weight: 700;
   font-size: 14px;
   text-decoration: none;
@@ -402,7 +402,13 @@ body {
 }
 
 .view-all:hover {
-  color: #005d58;
+  color: #0b1f33;
+}
+
+.place-estimated-price {
+  color: #0969c4;
+  font-weight: 700;
+  margin: 8px 0 10px;
 }
 
 .place-card {
@@ -489,7 +495,7 @@ body {
 }
 
 .explore-link {
-  color: #087e79;
+  color: #0969c4;
   font-weight: 700;
   font-size: 14px;
 }

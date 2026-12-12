@@ -103,7 +103,7 @@ def predict_intent(text: str) -> dict:
         (r"\b(lap lich trinh|lich trinh|ke hoach du lich|plan (a )?trip|itinerary)\b", "itinerary"),
         (r"\b(thoi tiet|du bao|mua ngay mai|weather|forecast)\b", "weather"),
         (r"\b(dia diem|diem du lich|noi tieng|tham quan|attraction|famous places)\b", "attraction"),
-        (r"\b(quan an|an gi|mon an|am thuc|an sang|an trua|an toi|food|restaurant)\b", "food"),
+        (r"\b(quan an|an gi|mon an|am thuc|an uong|dac san|an sang|an trua|an toi|food|restaurant|eat)\b", "food"),
         (r"\b(quan ca phe|cafe|coffee shop)\b", "cafe"),
         (r"\b(di lai|phuong tien|xe buyt|taxi|how to get|transport)\b", "transport"),
         (r"\b(xin chao|chao ban|hello|hi there)\b", "greeting"),

@@ -1,9 +1,11 @@
 import re
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import Integer, cast, func
 from sqlalchemy.orm import Session
 
 from backend.auth_utils import get_current_user, get_optional_current_user
 from backend.database import get_db
+from backend.models.favorite import Favorite
 from backend.models.place import Place
 from backend.models.preference import UserPreference
 from backend.models.user import User
@@ -13,6 +15,7 @@ from backend.schemas.recommendation import (
     ChatRecommendationResponse,
     PersonalizedRecommendationResponse,
 )
+from backend.services.place_repo import in_danang_filter
 
 router = APIRouter(
     prefix="/recommendations",
@@ -20,23 +23,49 @@ router = APIRouter(
 )
 
 
-def _find_matching_places_in_db(db: Session, text: str, limit: int = 5) -> list[Place]:
-    """Tìm các địa điểm trong cơ sở dữ liệu có tên hoặc danh mục xuất hiện trong văn bản hoặc câu hỏi."""
-    all_places = db.query(Place).filter(Place.is_active == True).all()
-    matched = []
+def _ranked_places(db: Session):
+    favorite_counts = (
+        db.query(
+            Favorite.place_id.label("place_id"),
+            func.count(Favorite.id).label("favorite_count"),
+        )
+        .group_by(Favorite.place_id)
+        .subquery()
+    )
+    completeness = (
+        cast(Place.address.is_not(None) & (Place.address != ""), Integer)
+        + cast(Place.description.is_not(None) & (Place.description != ""), Integer)
+        + cast(Place.latitude.is_not(None) & Place.longitude.is_not(None), Integer)
+    )
+    return (
+        db.query(Place)
+        .outerjoin(favorite_counts, favorite_counts.c.place_id == Place.id)
+        .filter(Place.is_active.is_(True), in_danang_filter(Place))
+        .order_by(
+            func.coalesce(favorite_counts.c.favorite_count, 0).desc(),
+            Place.rating.desc().nullslast(),
+            completeness.desc(),
+            Place.id.asc(),
+        )
+    )
+
+
+def _find_matching_places_in_db(
+    db: Session,
+    text: str,
+    categories: set[str] | None = None,
+    limit: int = 5,
+) -> list[Place]:
+    """Prioritize named POIs, then fill recommendations from ranked database results."""
     text_lower = text.lower()
-
-    for p in all_places:
-        if p.name.lower() in text_lower or (p.category and p.category.lower() in text_lower):
-            matched.append(p)
-        if len(matched) >= limit:
-            break
-
-    # Nếu không tìm thấy theo tên, lấy các địa điểm nổi bật mặc định
-    if not matched:
-        matched = all_places[:limit]
-
-    return matched
+    query = _ranked_places(db)
+    if categories:
+        query = query.filter(Place.category.in_(categories))
+    places = query.all()
+    mentioned = [place for place in places if place.name.lower() in text_lower]
+    mentioned_ids = {place.id for place in mentioned}
+    ordered = mentioned + [place for place in places if place.id not in mentioned_ids]
+    return ordered[:limit]
 
 
 @router.post(
@@ -73,59 +102,38 @@ def chat_with_recommendation_agent(
 
     full_agent_message = f"{user_prompt}{user_context}"
 
-    try:
-        # Thử gọi LangGraph AI Agent từ backend.agent
-        from backend.agent import ask_agent
-        agent_reply = ask_agent(full_agent_message)
+    from backend.agent import ChatIn, chat as run_agent_chat
 
-        # Trích xuất các địa điểm liên quan từ cơ sở dữ liệu để gửi kèm cho giao diện
-        suggested_places = _find_matching_places_in_db(db, agent_reply + " " + user_prompt, limit=5)
+    agent_result = run_agent_chat(
+        ChatIn(
+            message=full_agent_message,
+            latitude=req.latitude,
+            longitude=req.longitude,
+        ),
+        db=db,
+    )
+    intent_categories = {
+        "food": {"restaurant"},
+        "cafe": {"cafe"},
+        "attraction": {"tourist_attraction"},
+        "accommodation": {"hotel", "homestay", "accommodation", "resort"},
+        "itinerary": {"tourist_attraction", "restaurant", "cafe"},
+    }
+    categories = intent_categories.get(agent_result.get("intent"))
+    suggested_places = _find_matching_places_in_db(
+        db,
+        user_prompt + " " + str(agent_result.get("reply") or ""),
+        categories=categories,
+        limit=5,
+    )
 
-        return {
-            "reply": agent_reply,
-            "suggested_places": suggested_places,
-            "source": "ollama_agent"
-        }
-
-    except Exception as agent_error:
-        # Smart Recommendation Engine dự phòng khi Ollama không chạy hoặc mô hình không phản hồi.
-        clean_err = str(agent_error).encode("ascii", "replace").decode("ascii")
-        print(f"[Recommendation] AI Agent fallback activated: {clean_err[:120]}")
-
-        # Tìm địa điểm phù hợp trong database
-        query = db.query(Place).filter(Place.is_active == True)
-
-        # Lọc theo sở thích nếu có
-        if user_pref and user_pref.favorite_categories:
-            cat_list = [c.strip().lower() for c in user_pref.favorite_categories.split(",") if c.strip()]
-            if cat_list:
-                query = query.filter(Place.category.in_(cat_list))
-
-        matched_places = query.limit(4).all()
-        if not matched_places:
-            matched_places = db.query(Place).filter(Place.is_active == True).limit(4).all()
-
-        places_bullets = "\n".join([
-            f"- **{p.name}** ({p.category}): {p.address}. *{p.description or 'Địa điểm hấp dẫn tại Đà Nẵng.'}*"
-            for p in matched_places
-        ])
-
-        pref_note = ""
-        if current_user and user_pref:
-            pref_note = f"\n*(Gợi ý được điều chỉnh dựa trên hồ sơ sở thích của bạn: phong cách {user_pref.travel_style or 'tự do'})*"
-
-        fallback_reply = (
-            f"Chào bạn! Tôi là trợ lý du lịch Đà Nẵng Local Guide. "
-            f"Dưới đây là một số gợi ý địa điểm tuyệt vời nhất tại Đà Nẵng phù hợp với yêu cầu '{user_prompt}':\n\n"
-            f"{places_bullets}\n\n"
-            f"💡 **Mẹo du lịch:** Bạn có thể nhấp vào từng thẻ địa điểm trên bản đồ tương tác để xem chi tiết hướng dẫn đường đi qua Google Maps.{pref_note}"
-        )
-
-        return {
-            "reply": fallback_reply,
-            "suggested_places": matched_places,
-            "source": "smart_recommendation_engine"
-        }
+    return {
+        "reply": agent_result.get("reply") or (
+            "Chưa tìm thấy câu trả lời phù hợp trong dữ liệu hiện có."
+        ),
+        "suggested_places": suggested_places,
+        "source": agent_result.get("source", "scikit_learn_local"),
+    }
 
 
 @router.get(
@@ -145,7 +153,7 @@ def get_personalized_recommendations(
     """
     pref = db.query(UserPreference).filter(UserPreference.user_id == current_user.id).first()
 
-    query = db.query(Place).filter(Place.is_active == True)
+    query = _ranked_places(db)
 
     fav_categories = []
     max_price = 5
@@ -161,17 +169,6 @@ def get_personalized_recommendations(
             query = query.filter(Place.price_level <= max_price)
 
     places = query.limit(limit).all()
-
-    # Nếu kết quả lọc quá ít, bổ sung thêm các địa điểm đang hoạt động khác
-    if len(places) < limit:
-        existing_ids = [p.id for p in places]
-        additional = (
-            db.query(Place)
-            .filter(Place.is_active == True, ~Place.id.in_(existing_ids))
-            .limit(limit - len(places))
-            .all()
-        )
-        places.extend(additional)
 
     summary = (
         f"Gợi ý cá nhân hóa cho {current_user.username} dựa trên danh mục yêu thích "
@@ -197,7 +194,7 @@ def get_trending_places(
     db: Session = Depends(get_db)
 ):
     """Lấy danh sách các địa điểm nổi bật và được yêu thích nhất."""
-    return db.query(Place).filter(Place.is_active == True).order_by(Place.rating.desc().nullslast(), Place.id.asc()).limit(limit).all()
+    return _ranked_places(db).limit(limit).all()
 
 
 @router.get(
@@ -230,7 +227,7 @@ def get_recommendations_by_category(
         "mua sắm": "shopping",
     }
 
-    query = db.query(Place).filter(Place.is_active == True)
+    query = _ranked_places(db)
 
     if category and category.strip().lower() != "all":
         cat_clean = category.strip().lower()
@@ -248,5 +245,5 @@ def get_recommendations_by_category(
             filters = [Place.name.ilike(f"%{w}%") for w in words] + [Place.description.ilike(f"%{w}%") for w in words]
             query = query.filter(or_(*filters))
 
-    return query.order_by(Place.rating.desc().nullslast(), Place.id.asc()).limit(limit).all()
+    return query.limit(limit).all()
 

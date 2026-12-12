@@ -353,7 +353,7 @@ def _stream_chat(messages: list, *, num_predict: int) -> Iterator[str]:
                 if data.get("done"):
                     break
 
-    tail = stripper.flush()
+    tail = stripper.finish()
     if tail and not started:
         tail = tail.lstrip()
     if tail:

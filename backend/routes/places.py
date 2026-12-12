@@ -14,6 +14,8 @@ from backend.schemas.place import (
     PlaceResponse,
     PlaceUpdate,
 )
+from backend.services.place_repo import in_danang_filter
+from backend.services.place_estimate import format_estimate
 
 router = APIRouter(
     prefix="/places",
@@ -52,7 +54,10 @@ def get_places(
     API công khai cho phép tìm kiếm và lọc danh sách địa điểm tại Đà Nẵng.
     Hỗ trợ phân trang, tìm kiếm từ khóa, danh mục và mức giá.
     """
-    query = db.query(Place).filter(Place.is_active == True)
+    query = db.query(Place).filter(
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
+    )
 
     # Tìm theo tên hoặc mô tả
     if keyword:
@@ -76,6 +81,9 @@ def get_places(
 
     total = query.count()
     places = query.order_by(Place.id.asc()).offset(skip).limit(limit).all()
+    for place in places:
+        for field, value in format_estimate(place).items():
+            setattr(place, field, value)
 
     return {
         "total": total,
@@ -136,7 +144,8 @@ def get_nearby_places(
         return earth_radius * c
 
     query = db.query(Place).filter(
-        Place.is_active == True,
+        Place.is_active.is_(True),
+        in_danang_filter(Place),
         Place.latitude.isnot(None),
         Place.longitude.isnot(None)
     )
@@ -158,6 +167,7 @@ def get_nearby_places(
         )
 
         if distance <= radius_km:
+            estimate = format_estimate(place)
             item = PlaceNearbyItem(
                 id=place.id,
                 name=place.name,
@@ -169,7 +179,8 @@ def get_nearby_places(
                 price_level=place.price_level,
                 opening_hours=place.opening_hours,
                 is_active=place.is_active,
-                distance_km=round(distance, 2)
+                distance_km=round(distance, 2),
+                **estimate,
             )
             nearby_places.append(item)
 
@@ -279,7 +290,8 @@ def get_place_detail(
         db.query(Place)
         .filter(
             Place.id == place_id,
-            Place.is_active == True
+            Place.is_active.is_(True),
+            in_danang_filter(Place),
         )
         .first()
     )
@@ -290,6 +302,8 @@ def get_place_detail(
             detail="Không tìm thấy địa điểm này"
         )
 
+    for field, value in format_estimate(place).items():
+        setattr(place, field, value)
     return place
 
 

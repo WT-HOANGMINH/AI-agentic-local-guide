@@ -12,6 +12,7 @@ from backend.services import planner as pl
 from backend.services.ranker import INTEREST_QUERY, MEAL_QUERY, get_ranker
 from backend.services.slot_service import AREA_ALIASES, area_of, extract_slots, strip_accents
 from backend.services import weather_chat as wx
+from backend.services.place_estimate import estimate_place_price, format_estimate
 from backend.services import weather_planner as wp
 from backend.services.weather_service import get_weather_forecast
 
@@ -21,6 +22,8 @@ REMOVE_ACC = re.compile(r"\b(bỏ|bớt|xóa|xoá|loại|remove|drop|delete)\b")
 REMOVE_ASCII = re.compile(r"\b(bo|bot|xoa|loai|remove|drop|delete)\b")
 ADD_ACC = re.compile(r"\b(thêm|add|include)\b")
 ADD_ASCII = re.compile(r"\b(them|add|include)\b")
+REPLACE_ACC = re.compile(r"\b(thay|đổi|doi|swap|replace|change)\b")
+REPLACE_ASCII = re.compile(r"\b(thay|doi|swap|replace|change)\b")
 WALK_RE = re.compile(r"(khong|it|han che|tranh|duoi|toi da).{0,25}di bo|di bo.{0,25}(duoi|khong qua|it thoi|\d+\s*(m|met|km)\b)")
 DAY_RE = re.compile(r"\b(?:ngay|day)\s*(\d)\b")
 FLEX_RE = re.compile(r"(tuy ban|gi cung duoc|bat ky|up to you|you decide|anything)")
@@ -29,6 +32,19 @@ NEARBY_RE = re.compile(
     r"\b(?:gan\s+(?:toi|cho toi|day|vi tri hien tai|vi tri cua toi)|"
     r"quanh (?:day|toi)|xung quanh (?:day|toi)|vi tri (?:hien tai|cua toi)|"
     r"near me|nearby|near here|near my location|around me|around here|my location|current location)\b"
+)
+CHILD_SUITABILITY_RE = re.compile(
+    r"\b(?:tre em|tre nho|con nho|phu hop cho be|kid friendly|kids friendly|"
+    r"child friendly|children friendly|suitable for children)\b"
+)
+NEAR_BEACH_RE = re.compile(
+    r"\b(?:gan bien|gan bai bien|nearest to (?:the )?beach|closest to (?:the )?beach)\b"
+)
+RELATED_SEARCH_RE = re.compile(
+    r"\b(?:con (?:quan|nha hang|dia diem|cho) nao|any other|what about|còn (?:quán|nhà hàng|địa điểm) nào)\b"
+)
+CONTEXTUAL_NEARBY_RE = re.compile(
+    r"\b(?:gan do|quanh do|xung quanh do|near there|near it|around there|around that place)\b"
 )
 NEARBY_SLOT_RE = re.compile(
     r"^(?:cho(?: toi)?|toi|day|vi tri(?: hien tai| cua toi)?|"
@@ -45,7 +61,8 @@ NEARBY_CATEGORY_CUES = {
 
 
 def is_current_location_request(message):
-    return bool(NEARBY_RE.search(strip_accents(message)))
+    cue = strip_accents(message)
+    return bool(NEARBY_RE.search(cue) or CONTEXTUAL_NEARBY_RE.search(cue))
 
 
 def current_location_intent(message, fallback="attraction"):
@@ -57,11 +74,12 @@ def current_location_intent(message, fallback="attraction"):
 
 
 PERSIST = {
-    "days", "interests", "budget_vnd", "budget_level", "people",
+    "days", "interests", "budget_vnd", "budget_level", "budget_scope", "cuisine", "people",
     "start_time", "early", "flexible", "companion", "limit_walk",
     "meal", "dish", "wants", "wish_places", "places", "zone",
     "food_query", "include_meals", "midday_rest", "cafe_requested",
     "day_end", "stops_per_day", "travel_date",
+    "dietary_restrictions", "transport_mode", "origin",
 }
 MEAL_WINDOW = {"breakfast": ("08:00", "09:00"), "lunch": ("11:30", "13:00"), "dinner": ("18:30", "20:00")}
 FRIENDLY = {"itinerary": "lập lịch trình", "food": "tìm quán ăn", "cafe": "tìm quán cà phê",
@@ -92,6 +110,10 @@ class State:
     starting_new_itinerary: bool = False
     travel_date: str | None = None
     wx_date: str | None = None
+    last_place_id: int | None = None
+    last_search_intent: str | None = None
+    last_search_place_ids: list[int] = field(default_factory=list)
+    last_search_context: dict = field(default_factory=dict)
 
 
 def wants_remove(msg):
@@ -103,6 +125,12 @@ def wants_remove(msg):
 def wants_add(msg):
     m = msg.lower()
     return bool(ADD_ACC.search(m) or (m.isascii() and ADD_ASCII.search(m)))
+
+
+def wants_replace(msg):
+    m = msg.lower()
+    normalized = strip_accents(m)
+    return bool(REPLACE_ACC.search(m) or REPLACE_ACC.search(normalized) or REPLACE_ASCII.search(normalized))
 
 
 def reply(text, steps, suggestions=None, links=None, closing=None):
@@ -140,6 +168,39 @@ def fits_meal(p, meal):
 def dish_match(p, dishes):
     text = strip_accents(f"{p.name} {p.description or ''}")
     return any(d in text for d in dishes)
+
+
+def cuisine_match(place, cuisine):
+    if cuisine == "vietnamese":
+        text = strip_accents(
+            f"{place.name} {place.description or ''} "
+            f"{getattr(place, 'cuisine', '') or ''}"
+        )
+        return any(term in text for term in ("vietnamese", "viet food", "am thuc viet", "mon viet"))
+    return False
+
+
+def respects_dietary_restrictions(place, restrictions):
+    if not restrictions:
+        return True
+    text = strip_accents(
+        f"{place.name} {place.description or ''} "
+        f"{getattr(place, 'cuisine', '') or ''}"
+    )
+    seafood_terms = ("hai san", "seafood", "tom", "cua", "muc", "oc", "ca")
+    if "no_seafood" in restrictions and any(term in text for term in seafood_terms):
+        return False
+    if "vegetarian" in restrictions and not any(
+        term in text for term in ("chay", "vegetarian", "vegan", "rau")
+    ):
+        return False
+    if "no_pork" in restrictions and any(term in text for term in ("heo", "pork", "ba chi")):
+        return False
+    if "no_beef" in restrictions and any(term in text for term in ("bo", "beef")):
+        return False
+    if "non_spicy" in restrictions and any(term in text for term in ("cay", "spicy")):
+        return False
+    return True
 
 
 def find_place(db, names, message):
@@ -193,6 +254,9 @@ def merge_slots(st, slots):
         if k == "interests":
             cur = st.slots.setdefault("interests", [])
             cur.extend(i for i in v if i not in cur)
+        elif k == "dietary_restrictions":
+            cur = st.slots.setdefault("dietary_restrictions", [])
+            cur.extend(i for i in v if i not in cur)
         elif k in PERSIST:
             st.slots[k] = v
 
@@ -240,33 +304,103 @@ def explain(plan, lang, only=None):
     return " ".join(out)
 
 
-def brief(p, detailed=False, lang="vi"):
-    desc = (p.description or "").strip()
-    if not detailed:
-        desc = desc.split(". ")[0][:110]
+def brief(p):
+    desc = (p.description or "").strip().split(". ")[0][:110]
     bits = [desc] if desc else []
-    if detailed and p.address:
-        bits.append(("Địa chỉ: " if lang == "vi" else "Address: ") + p.address)
+    if p.address:
+        bits.append(f"Địa chỉ: {p.address}")
+    if p.rating is not None:
+        bits.append(f"Đánh giá: {p.rating:g}/5")
     if p.opening_hours and "kiem tra" not in strip_accents(p.opening_hours):
-        hours_label = ("Giờ mở cửa: " if lang == "vi" else "Opening hours: ") if detailed else ""
-        bits.append(hours_label + p.opening_hours)
-    return ("\n   " if detailed else " – ").join(bits)
+        bits.append(f"Giờ mở cửa: {p.opening_hours}")
+    verified_prices = [
+        price for price in (getattr(p, "prices", None) or ())
+        if getattr(price, "currency", None) == "VND"
+        and getattr(price, "source_url", None)
+        and getattr(price, "verified_at", None) is not None
+    ]
+    if verified_prices:
+        price = min(verified_prices, key=lambda item: item.price_max_vnd)
+        low = f"{price.price_min_vnd:,}".replace(",", ".")
+        high = f"{price.price_max_vnd:,}".replace(",", ".")
+        amount = low if price.price_min_vnd == price.price_max_vnd else f"{low}–{high}"
+        bits.append(f"{price.item_name}: {amount} VND/{price.unit}")
+    else:
+        estimate = format_estimate(p)
+        if estimate["price_source_status"] == "estimate":
+            bits.append(f"Giá tham khảo: {estimate['estimated_price_text']}")
+    return " – ".join(bits)
 
 
-def wants_detailed_descriptions(message):
-    cue = strip_accents(message)
-    return bool(
-        re.search(r"\b(?:chi tiet|mo ta|detailed|in detail|description)\b", cue)
-        or re.search(r"\bmoi\b.{0,60}\btu\b", cue)
-        or re.search(r"\b(?:\d+\s+)?words?\s+(?:each|per place)\b", cue)
-        or re.search(r"\beach\b.{0,60}\bwords?\b", cue)
+def _verified_price_within(place, budget_vnd):
+    return any(
+        getattr(price, "currency", None) == "VND"
+        and getattr(price, "price_max_vnd", budget_vnd + 1) <= budget_vnd
+        and bool(getattr(price, "source_url", None))
+        and getattr(price, "verified_at", None) is not None
+        for price in (getattr(place, "prices", None) or ())
     )
+
+
+def _itinerary_place_budget_compatible(place, budget_vnd):
+    if budget_vnd is None:
+        return True
+    verified = [
+        price for price in (getattr(place, "prices", None) or ())
+        if getattr(price, "currency", None) == "VND"
+        and getattr(price, "source_url", None)
+        and getattr(price, "verified_at", None) is not None
+    ]
+    if not verified:
+        return True
+    return any(
+        getattr(price, "price_max_vnd", budget_vnd + 1) <= budget_vnd
+        for price in verified
+    )
+
+
+def _place_area_matches(place, area):
+    return (
+        getattr(place, "zone", None) == area
+        or area_of(f"{place.name} {place.address or ''}") == area
+    )
+
+
+def _previous_assistant_place(db, st):
+    previous_answer = next(
+        (
+            item.get("content", "")
+            for item in reversed(st.history)
+            if item.get("role") == "assistant"
+        ),
+        "",
+    )
+    matches = [
+        (previous_answer.casefold().find(place.name.casefold()), place)
+        for place in place_repo.all_active(db)
+        if place.name and place.name.casefold() in previous_answer.casefold()
+    ]
+    return min(matches, key=lambda match: match[0])[1] if matches else None
 
 
 # ---------- tìm kiếm ----------
 def handle_search(st, db, intent, msg, slots, place, steps):
     lang, meal = st.lang, slots.get("meal")
     cue = strip_accents(msg)
+    is_search_followup = bool(
+        CONTEXTUAL_NEARBY_RE.search(cue)
+        or NEAR_BEACH_RE.search(cue)
+        or RELATED_SEARCH_RE.search(cue)
+    )
+    previous_context = st.last_search_context if is_search_followup else {}
+
+    if NEAR_BEACH_RE.search(cue):
+        return handle_nearest_to_beach(st, db, steps)
+    if not is_search_followup:
+        st.last_search_place_ids = []
+        st.last_search_context = {}
+        st.last_search_intent = None
+
     if NEARBY_RE.search(cue):
         if st.pos is None:
             st.pending = st.pending_for = intent
@@ -334,7 +468,6 @@ def handle_search(st, db, intent, msg, slots, place, steps):
             result = reply(text, steps, compose.sug_menu(lang))
             result["_skip_llm"] = True
             return result
-
         category_labels = {
             "restaurant": "Quán ăn" if lang == "vi" else "Restaurant",
             "cafe": "Quán cà phê" if lang == "vi" else "Cafe",
@@ -359,6 +492,10 @@ def handle_search(st, db, intent, msg, slots, place, steps):
             f" (mở rộng tới {max_radius_km:g} km)" if max_distance > radius_km else ""
         )
         listed_places = [p for _, p in nearby]
+        st.last_place_id = listed_places[0].id
+        st.last_search_intent = intent
+        st.last_search_place_ids = [p.id for p in listed_places]
+        st.last_search_context = {"intent": intent}
         result = reply(
             "Các địa điểm gần vị trí bạn chia sẻ"
             + radius_note
@@ -387,36 +524,197 @@ def handle_search(st, db, intent, msg, slots, place, steps):
     steps.append("Đang truy cập cơ sở dữ liệu địa điểm")
     interests = slots.get("interests", [])
     famous = intent == "attraction" and not interests and not place
-    requested_count = slots.get("stops_per_day", 5)
-    if type(requested_count) is not int:
-        requested_count = 5
-    requested_count = min(max(requested_count, 1), 10)
-    detailed = intent == "attraction" and wants_detailed_descriptions(msg)
+    search_dish = slots.get("dish") or previous_context.get("dish", [])
+    search_cuisine = slots.get("cuisine") or previous_context.get("cuisine")
     query = " ".join([msg] + [INTEREST_QUERY[i] for i in interests] + [MEAL_QUERY.get(meal, "")]
-                     + slots.get("dish", []) + (["noi tieng bieu tuong"] if famous else []))
-    results = rk.rank(query, k=12, categories=CATEGORY_OF[intent], anchor=place)
+                     + search_dish + ([search_cuisine] if search_cuisine else [])
+                     + (["noi tieng bieu tuong"] if famous else []))
+    results = rk.rank(
+        query,
+        k=max(len(rk.places), 1),
+        categories=CATEGORY_OF[intent],
+        anchor=place,
+    )
+    area = (
+        slots.get("zone")
+        or area_of(msg)
+        or previous_context.get("zone")
+    )
+    if area == "hoi_an":
+        result = reply(
+            "Trợ lý hiện chỉ tra cứu POI ở Đà Nẵng; dữ liệu Hội An/Quảng Nam nằm ngoài phạm vi hỗ trợ.",
+            steps,
+        )
+        result["_skip_llm"] = True
+        return result
+    if area:
+        results = [candidate for candidate in results if _place_area_matches(candidate, area)]
+        steps.append(f"Đang lọc địa điểm theo khu vực {area.replace('_', ' ')}")
+    if intent == "food" and search_dish:
+        results = [candidate for candidate in results if dish_match(candidate, search_dish)]
+        if not results:
+            result = reply(
+                "Mình chưa tìm thấy quán có món này trong dữ liệu Đà Nẵng.",
+                steps,
+            )
+            result["_skip_llm"] = True
+            return result
+    if intent == "food" and search_cuisine:
+        results = [
+            candidate for candidate in results
+            if cuisine_match(candidate, search_cuisine)
+        ]
+        if not results:
+            result = reply(
+                "Dữ liệu hiện chưa phân loại ẩm thực một cách có thể xác minh; "
+                "mình chưa thể xác nhận quán nào phục vụ món Việt.",
+                steps,
+            )
+            result["_skip_llm"] = True
+            return result
+    dietary_restrictions = slots.get("dietary_restrictions") or st.slots.get("dietary_restrictions", [])
+    if intent == "food" and dietary_restrictions:
+        results = [
+            candidate for candidate in results
+            if respects_dietary_restrictions(candidate, dietary_restrictions)
+        ]
+        steps.append("Đang loại quán không phù hợp ràng buộc ẩm thực")
+    budget_vnd = slots.get("budget_vnd")
+    if budget_vnd is None:
+        budget_vnd = previous_context.get("budget_vnd")
+    budget_scope = slots.get("budget_scope") or previous_context.get("budget_scope")
+    group_total_notice = (
+        budget_vnd is not None and budget_scope == "group_total"
+    )
+    if budget_vnd is not None and not group_total_notice:
+        results = [
+            candidate
+            for candidate in results
+            if _verified_price_within(candidate, budget_vnd)
+        ]
+        steps.append(f"Đang lọc theo giá tối đa {budget_vnd:,} VND có nguồn xác minh")
+        if not results:
+            has_verified_prices = any(
+                getattr(price, "currency", None) == "VND"
+                and bool(getattr(price, "source_url", None))
+                and getattr(price, "verified_at", None) is not None
+                for candidate in rk.places
+                if candidate.category in CATEGORY_OF[intent]
+                for price in (getattr(candidate, "prices", None) or ())
+            )
+            text = (
+                f"Mình chưa tìm thấy địa điểm có mức giá đã ghi nhận dưới "
+                f"{budget_vnd:,} VND."
+                if has_verified_prices
+                else (
+                    f"Dữ liệu hiện chưa có mức giá VND kèm nguồn xác minh cho "
+                    f"{'quán ăn' if intent == 'food' else 'địa điểm'}; "
+                    f"mình chưa thể xác nhận nơi nào dưới {budget_vnd:,} VND."
+                )
+            )
+            result = reply(text, steps)
+            result["_skip_llm"] = True
+            return result
     steps.append("Đang xếp hạng theo mức độ phù hợp" + (f" và khoảng cách tới {compose.short(place.name)}" if place else ""))
+    if area and not results:
+        result = reply(
+            f"Mình chưa tìm thấy địa điểm phù hợp trong khu vực "
+            f"{area.replace('_', ' ')} ở dữ liệu hiện có.",
+            steps,
+            compose.sug_menu(lang),
+        )
+        result["_skip_llm"] = True
+        return result
     if meal:
         results = [p for p in results if fits_meal(p, meal)]
         steps.append(f"Đang lọc quán mở cửa phù hợp bữa {meal}: còn {len(results)} quán")
-    results = results[:requested_count if intent == "attraction" else 4]
+    if slots.get("budget_level") == "low":
+        results = [
+            p for p in results
+            if p.price_level is not None and p.price_level <= 2
+        ]
+        steps.append("Đang lọc theo mức giá thấp đã ghi nhận trong dữ liệu")
+    results = results[:5 if intent == "attraction" else 4]
     if not results:
         return reply(nlg.say("no_result", lang), steps, compose.sug_menu(lang))
     lines = [nlg.search_intro(lang, compose.short(place.name) if place else "", meal)]
-    for i, p in enumerate(results, 1):
-        details = brief(p, detailed=detailed, lang=lang)
-        if detailed:
-            lines.append(f"{i}. {p.name}" + (f"\n   {details}" if details else ""))
-        else:
-            lines.append(f"{i}. {p.name}" + (f" – {details}" if details else ""))
+    lines += [f"{i}. {p.name}" + (f" – {brief(p)}" if brief(p) else "") for i, p in enumerate(results, 1)]
+    st.last_place_id = results[0].id
+    st.last_search_intent = intent
+    st.last_search_place_ids = [candidate.id for candidate in results]
+    st.last_search_context = {
+        "intent": intent,
+        "zone": area,
+        "budget_vnd": budget_vnd,
+        "budget_scope": budget_scope,
+        "dish": search_dish,
+        "cuisine": search_cuisine,
+    }
     if famous:
         lines.append("\n(Mình chọn theo mức độ nổi bật trong dữ liệu hiện có; đây không phải bảng xếp hạng chính thức.)")
     links = []
     for p in results[:4]:
         links += compose.place_link(p, lang)
     steps.append("Đang tạo liên kết Google Maps cho các địa điểm")
-    text = "\n".join(lines) + "\n\n" + nlg.say("search_followup", lang) + " " + compose.closing(None, lang, "search")
+    text = "\n".join(lines)
+    if group_total_notice:
+        text += (
+            "\n\nNgân sách bạn nêu là tổng cho cả nhóm/chuyến đi; dữ liệu giá theo từng món "
+            "không đủ để xác nhận tổng chi phí, nên mình không dùng số này làm giá mỗi người."
+        )
+    text += "\n\n" + nlg.say("search_followup", lang) + " " + compose.closing(None, lang, "search")
     return reply(text, steps, compose.sug_after_search(results[0].name, lang), links)
+
+
+def handle_nearest_to_beach(st, db, steps):
+    previous_places = place_repo.by_ids(db, st.last_search_place_ids)
+    beaches = [
+        item
+        for item in place_repo.all_active(db)
+        if item.category == "tourist_attraction"
+        and "bien" in strip_accents(item.name)
+        and item.latitude is not None
+        and item.longitude is not None
+    ]
+    candidates = [
+        item
+        for item in previous_places
+        if item.latitude is not None and item.longitude is not None
+    ]
+    if not candidates or not beaches:
+        result = reply(
+            "Mình chưa có đủ danh sách kết quả trước đó và tọa độ bãi biển để so sánh khoảng cách chính xác.",
+            steps,
+        )
+        result["_skip_llm"] = True
+        return result
+
+    distances = []
+    for candidate in candidates:
+        distance = min(
+            planner_service.haversine(
+                (candidate.latitude, candidate.longitude),
+                (beach.latitude, beach.longitude),
+            )
+            for beach in beaches
+        )
+        distances.append((distance, candidate))
+    distances.sort(key=lambda item: item[0])
+    lines = [
+        f"{index}. {candidate.name} — khoảng {distance:.1f} km đường chim bay"
+        for index, (distance, candidate) in enumerate(distances[:3], 1)
+    ]
+    result = reply(
+        "Trong các kết quả vừa tìm, địa điểm gần bãi biển nhất là:\n" + "\n".join(lines),
+        steps,
+        links=[
+            link
+            for _, candidate in distances[:3]
+            for link in compose.place_link(candidate, st.lang)
+        ],
+    )
+    result["_skip_llm"] = True
+    return result
 
 
 # ---------- lập lịch ----------
@@ -449,16 +747,18 @@ def resolve_must(db, rk, names, scores):
     return must
 
 
-def make_day_kwargs(rk, foods, dish, meal, wants, must_ids, day_end=None):
+def make_day_kwargs(rk, foods, dish, meal, wants, must_ids, day_end=None, include_meals=False):
     dish_foods = [p for p in foods if dish and dish_match(p, dish)]
 
     def kw(group, used):
         out = {"must_ids": set(must_ids)}
+        if include_meals and not group:
+            out["food_only"] = True
         if day_end is not None:
             out["day_end"] = day_end
         full_day_attraction = any(pl.is_long(place) for place in group)
         near = None
-        if meal == "breakfast" and not full_day_attraction:
+        if (meal == "breakfast" or include_meals) and not full_day_attraction:
             cands = rk.rank(" ".join(dish + [MEAL_QUERY["breakfast"]]), k=20, categories={"restaurant"}, exclude=used)
             cands = [p for p in cands if fits_meal(p, "breakfast")]
             if dish:
@@ -482,13 +782,31 @@ def make_day_kwargs(rk, foods, dish, meal, wants, must_ids, day_end=None):
 def _zone_fragment(value, zone):
     normalized = strip_accents(value).strip()
     return any(
-        normalized in alias.split()
+        normalized == alias
         for alias in AREA_ALIASES.get(zone, ())
+    )
+
+
+def _area_location_context(message, area):
+    normalized_message = strip_accents(message)
+    normalized_area = strip_accents(area).strip()
+    return bool(
+        re.search(
+            rf"\b(?:o|tai|khu vuc|in|near|around|at)"
+            rf"(?:\s+(?:khu vuc|area|region))?\s+{re.escape(normalized_area)}\b",
+            normalized_message,
+        )
     )
 
 
 def itinerary_data(st, msg, by_id):
     activities = []
+    cost_attendance = 0
+    cost_meals = 0
+    cost_cafe = 0
+    cost_transport = 0
+    travelers = st.slots.get("people") or 1
+    budget_is_verified = True
     for day_number, day in enumerate(st.plan, 1):
         stops = list(day["stops"])
         for item in day.get("breaks", []):
@@ -500,18 +818,52 @@ def itinerary_data(st, msg, by_id):
         day_items = []
         for order, stop in enumerate(sorted(stops, key=lambda x: pl.to_min(x["start"])), 1):
             place = by_id.get(stop.get("id"))
+            kind = stop.get("kind", "activity")
+            estimated_cost = None
+            if place is not None:
+                verified = [
+                    price for price in (getattr(place, "prices", None) or ())
+                    if getattr(price, "currency", None) == "VND"
+                    and getattr(price, "source_url", None)
+                    and getattr(price, "verified_at", None) is not None
+                ]
+                if kind == "meal":
+                    if verified:
+                        estimated_cost = max(price.price_max_vnd for price in verified) * travelers
+                    else:
+                        budget_is_verified = False
+                        low, high, _, _ = estimate_place_price(place)
+                        estimated_cost = round((low + high) / 2) * travelers
+                    cost_meals += estimated_cost
+                elif kind == "cafe":
+                    if verified:
+                        estimated_cost = max(price.price_max_vnd for price in verified) * travelers
+                    else:
+                        budget_is_verified = False
+                        low, high, _, _ = estimate_place_price(place)
+                        estimated_cost = round((low + high) / 2) * travelers
+                    cost_cafe += estimated_cost
+                elif kind == "visit" and place.category == "tourist_attraction":
+                    if verified:
+                        estimated_cost = max(price.price_max_vnd for price in verified) * travelers
+                    else:
+                        budget_is_verified = False
+                        low, high, _, _ = estimate_place_price(place)
+                        estimated_cost = round((low + high) / 2) * travelers
+                    cost_attendance += estimated_cost
             day_items.append({
                 "order": order,
-                "kind": stop.get("kind", "activity"),
+                "kind": kind,
                 "place_id": getattr(place, "id", None),
                 "title": stop.get("name") or getattr(place, "name", "Hoạt động tự do"),
                 "start_time": stop.get("start"),
                 "end_time": stop.get("end"),
                 "description": getattr(place, "description", None),
                 "address": getattr(place, "address", None),
-                "estimated_cost_vnd": None,
+                "estimated_cost_vnd": estimated_cost,
                 "transport_minutes_from_previous": stop.get("travel"),
             })
+        cost_transport += max(50_000 * travelers, day.get("travel_min", 0) * 2_000 * travelers)
         activities.append({
             "day_number": day_number,
             "estimated_travel_minutes": day.get("travel_min"),
@@ -520,7 +872,7 @@ def itinerary_data(st, msg, by_id):
 
     preferences = {
         key: st.slots[key]
-        for key in ("interests", "wants", "dish", "companion", "limit_walk", "zone")
+        for key in ("interests", "wants", "dish", "companion", "limit_walk", "zone", "include_meals")
         if key in st.slots
     }
     original_request = "\n".join(
@@ -540,7 +892,16 @@ def itinerary_data(st, msg, by_id):
         },
         "preferences": preferences,
         "days": activities,
-        "verified_data_only": True,
+        "estimated_cost": {
+            "attendance_vnd": cost_attendance,
+            "meals_vnd": cost_meals,
+            "cafe_vnd": cost_cafe,
+            "transport_vnd": cost_transport,
+            "total_vnd": cost_attendance + cost_meals + cost_cafe + cost_transport,
+            "travelers": travelers,
+            "verified_data_only": budget_is_verified,
+        },
+        "verified_data_only": budget_is_verified,
     }
 
 
@@ -556,6 +917,7 @@ def handle_itinerary(st, db, place, steps, msg):
         }
     rich = (
         len(wish_places) + len(dish) + len(wants) + (1 if meal else 0) >= 1
+        or bool(s.get("include_meals"))
         or bool(s.get("day_end") or s.get("stops_per_day"))
     )
 
@@ -583,15 +945,46 @@ def handle_itinerary(st, db, place, steps, msg):
     interests = s.get("interests", [])
     scores = rk.score_map(" ".join(INTEREST_QUERY[i] for i in interests) or "noi tieng pho bien")
     attrs = [p for p in rk.places if is_attraction(p)]
+    food_primary = (
+        bool(s.get("include_meals"))
+        or bool(dish)
+        or bool(meal)
+        or "food" in interests
+    )
+    if food_primary and set(interests).issubset({"food"}):
+        attrs = []
     must = resolve_must(db, rk, wish_places, scores)
     st.requested_place_ids = {p.id for p in must}
     if must:
         steps.append("Đã khớp địa điểm bạn nêu: " + ", ".join(compose.short(p.name) for p in must))
+        if food_primary:
+            attrs = list({p.id: p for p in (attrs + must)}.values())
     for p in must:
         scores[p.id] = 2.0
     low = s.get("budget_level") == "low" or (s.get("budget_vnd") or 10 ** 9) <= 500_000
-    foods = [p for p in rk.places if p.category == "restaurant" and (not low or (p.price_level or 2) <= 2)]
-    cafes = [p for p in rk.places if p.category == "cafe"]
+    foods = [
+        p for p in rk.places
+        if p.category == "restaurant"
+        and respects_dietary_restrictions(p, s.get("dietary_restrictions", []))
+        and (
+            _itinerary_place_budget_compatible(p, s["budget_vnd"])
+            if s.get("budget_vnd") is not None and s.get("budget_scope") != "group_total"
+            else (
+                True
+                if s.get("budget_scope") == "group_total"
+                else True
+            )
+        )
+    ]
+    cafes = [
+        p for p in rk.places
+        if p.category == "cafe"
+        and (
+            _verified_price_within(p, s["budget_vnd"])
+            if s.get("budget_vnd") is not None and s.get("budget_scope") != "group_total"
+            else True
+        )
+    ]
     n_days = min(int(s["days"]), 7)
     start = s.get("start_time") or ("06:30" if s.get("early") else None)
     steps.append("Đang ước tính thời gian di chuyển giữa các khu vực")
@@ -601,11 +994,51 @@ def handle_itinerary(st, db, place, steps, msg):
         [must] if (must and n_days == 1)
         else pl.split_days(attrs, scores, n_days, per_day=per_day)
     )
+    if not attrs and not must:
+        groups = [[] for _ in range(n_days)]
     steps.append("Đang xếp lịch theo giờ mở cửa, thời lượng tham quan và bữa ăn")
     kwfn = make_day_kwargs(
-        rk, foods, dish, meal, wants, [p.id for p in must], day_end=s.get("day_end")
+        rk, foods, dish, meal, wants, [p.id for p in must],
+        day_end=s.get("day_end"),
+        include_meals=bool(s.get("include_meals")),
     )
-    st.plan = pl.plan_groups([g for g in groups if g], foods, cafes, start, kwfn)
+    st.plan = pl.plan_groups(groups, foods, cafes, start, kwfn)
+    if food_primary and not attrs and not must:
+        food_only_plan = []
+        used_meal_ids = set()
+        for day_number in range(n_days):
+            meal_candidates = [
+                p for p in foods
+                if p.id not in used_meal_ids
+                and fits_meal(p, "breakfast")
+            ]
+            breakfast_place = meal_candidates[0] if meal_candidates else (foods[0] if foods else None)
+            if breakfast_place is not None:
+                used_meal_ids.add(breakfast_place.id)
+            day_plan = pl.build_day(
+                [],
+                foods,
+                cafes,
+                "07:00",
+                breakfast=breakfast_place,
+                avoid=used_meal_ids,
+                food_only=True,
+            )
+            day_plan["attr_ids"] = []
+            day_plan["opts"] = {
+                "breakfast_id": getattr(breakfast_place, "id", None),
+                "coffee_id": None,
+                "rest_min": 0,
+                "must_ids": [],
+            }
+            used_meal_ids.update(
+                stop["id"]
+                for stop in day_plan["stops"]
+                if stop.get("kind") == "meal" and stop.get("id") is not None
+            )
+            food_only_plan.append(day_plan)
+        if food_only_plan:
+            st.plan = food_only_plan
     if not st.plan:
         return reply(nlg.say("no_result", lang), steps, compose.sug_menu(lang))
     for k in ("days", "start_time", "early"):
@@ -618,7 +1051,11 @@ def handle_itinerary(st, db, place, steps, msg):
     who = compose.who(lang, companion)
     scope = ("một ngày" if lang == "vi" else "a day") if len(st.plan) == 1 else (
         f"{len(st.plan)} ngày" if lang == "vi" else f"{len(st.plan)} days")
-    summary = compose.wishes_summary({"dish": dish, "meal": meal, "wants": wants}, [w.title() for w in wish_places], lang)
+    summary = compose.wishes_summary(
+        {"dish": dish, "meal": meal, "wants": wants, "include_meals": s.get("include_meals")},
+        [w.title() for w in wish_places],
+        lang,
+    )
     if summary:
         intro = (f"Mình đã sắp xếp {scope} thật trọn vẹn cho {who} rồi nhé! Mình hiểu {who} muốn: {summary}."
                  if lang == "vi" else f"I've put together {scope} for {who}! Here's what I understood: {summary}.")
@@ -629,6 +1066,32 @@ def handle_itinerary(st, db, place, steps, msg):
             topic = f" (ưu tiên: {labs})" if lang == "vi" else f" (focus: {labs})"
         intro = nlg.say("plan_intro", lang, n=len(st.plan), topic=topic)
     parts = [intro]
+    if s.get("budget_vnd") is not None:
+        budget_scope = s.get("budget_scope")
+        if budget_scope == "per_person":
+            parts.append(
+                f"Mình đã ghi nhận ngân sách {s['budget_vnd']:,} VND/người "
+                "và đang dùng mức giá tham khảo để kiểm tra tổng chi phí."
+                if lang == "vi"
+                else f"I noted a budget of {s['budget_vnd']:,} VND per person "
+                     "and am checking against estimated prices."
+            )
+        elif budget_scope == "group_total":
+            parts.append(
+                f"Mình đã ghi nhận ngân sách {s['budget_vnd']:,} VND cho cả nhóm "
+                "và đang dùng mức giá tham khảo để kiểm tra tổng chi phí."
+                if lang == "vi"
+                else f"I noted a total budget of {s['budget_vnd']:,} VND "
+                     "and am checking against estimated prices."
+            )
+        else:
+            parts.append(
+                f"Mình đã ghi nhận ngân sách {s['budget_vnd']:,} VND "
+                "và đang dùng mức giá tham khảo để kiểm tra tổng chi phí."
+                if lang == "vi"
+                else f"I noted a budget of {s['budget_vnd']:,} VND "
+                     "and am checking against estimated prices."
+            )
     if assumed:
         parts.append("Bạn chưa nói số ngày nên mình tạm xếp trong 1 ngày; nếu muốn chia ra nhiều ngày, bạn chọn bên dưới nhé."
                      if lang == "vi" else "You didn't say how many days, so I assumed 1; pick another length below to split it up.")
@@ -641,6 +1104,52 @@ def handle_itinerary(st, db, place, steps, msg):
                      "I noted you want to limit walking, so I favored nearby stops and travel by vehicle; I can't verify "
                      "the walking distance inside each site with the current data.")
     parts.append(compose.render_plan(st.plan, None, by_id, lang))
+    cost_data = itinerary_data(st, msg, by_id)["estimated_cost"]
+    if lang == "vi":
+        cost_lines = [
+            "",
+            "Chi phí dự kiến:",
+            f"• Vé tham quan: {cost_data['attendance_vnd']:,} VND",
+            f"• Ăn uống: {cost_data['meals_vnd']:,} VND",
+            f"• Cà phê: {cost_data['cafe_vnd']:,} VND",
+            f"• Di chuyển: {cost_data['transport_vnd']:,} VND",
+            f"• Tổng cộng: {cost_data['total_vnd']:,} VND",
+        ]
+        if cost_data["verified_data_only"]:
+            cost_lines.append("Các mức trên được tính từ giá đã có nguồn xác minh.")
+        else:
+            cost_lines.append(
+                "Các mục chưa có giá xác minh được tính bằng ước tính tham khảo; "
+                "hãy kiểm tra lại vé, thực đơn và giá xe trước khi đi."
+            )
+        budget_vnd = s.get("budget_vnd")
+        if budget_vnd is not None:
+            travelers = cost_data["travelers"]
+            effective_budget = budget_vnd * travelers if s.get("budget_scope") == "per_person" else budget_vnd
+            difference = effective_budget - cost_data["total_vnd"]
+            if difference >= 0:
+                cost_lines.append(
+                    f"Tổng ước tính còn dưới ngân sách khoảng {difference:,} VND."
+                )
+            else:
+                cost_lines.append(
+                    f"Tổng ước tính có thể vượt ngân sách khoảng {abs(difference):,} VND."
+                )
+        parts += cost_lines
+    else:
+        cost_lines = [
+            "",
+            "Estimated budget:",
+            f"• Admission: {cost_data['attendance_vnd']:,} VND",
+            f"• Meals: {cost_data['meals_vnd']:,} VND",
+            f"• Coffee: {cost_data['cafe_vnd']:,} VND",
+            f"• Transport: {cost_data['transport_vnd']:,} VND",
+            f"• Total: {cost_data['total_vnd']:,} VND",
+        ]
+        cost_lines.append(
+            "Items without source-verified prices are estimates; recheck ticket, menu and transport prices."
+        )
+        parts += cost_lines
     notes = " ".join(x for x in (compose.why_lines(st.plan, None, by_id, lang), explain(st.plan, lang)) if x)
     if notes:
         parts += ["", notes]
@@ -659,14 +1168,19 @@ def handle_itinerary(st, db, place, steps, msg):
 
 
 def replan_day(db, st, idx, pinned_id=None, start=None, remove_id=None, add_ids=(), breakfast=None, coffee=None,
-               rest_min=None):
+               rest_min=None, avoid_extra=()):
     day = st.plan[idx]
     opts = dict(day.get("opts") or {})
     ids = [i for i in day["attr_ids"] if i != remove_id] + [i for i in add_ids if i not in day["attr_ids"]]
     by_id = {p.id: p for p in place_repo.by_ids(db, ids)}
     attrs = [by_id[i] for i in ids if i in by_id]
     foods = place_repo.restaurants(db)
+    budget = st.slots.get("budget_vnd")
+    if budget is not None and st.slots.get("budget_scope") != "group_total":
+        foods = [p for p in foods if _itinerary_place_budget_compatible(p, budget)]
+    foods = [p for p in foods if respects_dietary_restrictions(p, st.slots.get("dietary_restrictions", []))]
     avoid = {s["id"] for j, d in enumerate(st.plan) if j != idx for s in d["stops"] if s["kind"] == "meal"}
+    avoid.update(set(avoid_extra))
     if breakfast is None and opts.get("breakfast_id"):
         breakfast = place_repo.get(db, opts["breakfast_id"])
     if coffee is None and opts.get("coffee_id"):
@@ -734,7 +1248,63 @@ def handle_modify(st, db, msg, slots, place, steps):
     wants_cafe = re.search(r"(cafe|ca phe|coffee)", cue)
     steps.append(f"Đang truy cập lịch trình hiện tại ({len(st.plan)} ngày) để chỉnh")
 
-    if wants_remove(msg):
+    if slots.get("budget_vnd") is not None:
+        budget = slots["budget_vnd"]
+        st.slots["budget_vnd"] = budget
+        if slots.get("budget_scope"):
+            st.slots["budget_scope"] = slots["budget_scope"]
+        for day_idx in range(len(st.plan)):
+            replan_day(db, st, day_idx)
+        head = (
+            f"Đã cập nhật ngân sách xuống {budget:,} VND và xếp lại các điểm phù hợp."
+            if lang == "vi"
+            else f"Updated the budget to {budget:,} VND and replanned compatible stops."
+        )
+    elif wants_replace(msg) or ("thay" in cue and "quan" in cue):
+        meal_kind = "lunch"
+        if re.search(r"\bsang|breakfast\b", cue):
+            meal_kind = "breakfast"
+        elif re.search(r"\btoi|dinner\b", cue):
+            meal_kind = "dinner"
+        meal_stops = [
+            s for s in st.plan[idx]["stops"]
+            if s.get("kind") == "meal"
+            and (
+                meal_kind == "lunch" and 11 * 60 <= pl.to_min(s["start"]) < 15 * 60
+                or meal_kind == "breakfast" and pl.to_min(s["start"]) < 11 * 60
+                or meal_kind == "dinner" and pl.to_min(s["start"]) >= 15 * 60
+            )
+        ]
+        if not meal_stops:
+            return reply(
+                "Mình chưa xác định được bữa ăn cần thay trong lịch hiện tại." if lang == "vi"
+                else "I couldn't identify the meal to replace in the current itinerary.",
+                steps,
+            )
+        old_stop = meal_stops[0]
+        old_id = old_stop.get("id")
+        avoid_extra = {old_id} if old_id is not None else set()
+        res = replan_day(db, st, idx, avoid_extra=avoid_extra)
+        new_stop = next(
+            (
+                s for s in res["stops"]
+                if s.get("kind") == "meal"
+                and (
+                    meal_kind == "lunch" and 11 * 60 <= pl.to_min(s["start"]) < 15 * 60
+                    or meal_kind == "breakfast" and pl.to_min(s["start"]) < 11 * 60
+                    or meal_kind == "dinner" and pl.to_min(s["start"]) >= 15 * 60
+                )
+            ),
+            None,
+        )
+        if new_stop is None or new_stop.get("id") == old_id:
+            return reply(nlg.say("no_result", lang), steps)
+        head = (
+            f"Đã thay bữa {meal_kind} bằng {new_stop['name']} và giữ các hoạt động khác."
+            if lang == "vi"
+            else f"Replaced the {meal_kind} stop with {new_stop['name']} and kept the rest."
+        )
+    elif wants_remove(msg):
         if not place:
             return reply(nlg.say("modify_which", lang), steps, compose.sug_remove(st.plan, lang))
         idx = _day_of(st, place.id)
@@ -1011,6 +1581,14 @@ def handle_detail(st, db, place, steps):
         lines.append(f"{'Giờ mở cửa' if vi else 'Hours'}: {place.opening_hours}")
     if place.price_level:
         lines.append(f"{'Mức giá' if vi else 'Price level'}: {place.price_level}/5")
+    estimate = format_estimate(place)
+    lines.append(
+        f"{'Giá tham khảo' if vi else 'Estimated price'}: "
+        f"{estimate['estimated_price_text']}"
+        if estimate["price_source_status"] == "estimate"
+        else f"{'Giá đã xác minh' if vi else 'Verified price'}: "
+             f"{estimate['estimated_price_text']}"
+    )
     ticket_info = getattr(place, "ticket_info", None)
     ticket_source_url = getattr(place, "ticket_source_url", None)
     if ticket_info:
@@ -1056,6 +1634,16 @@ def respond(st, msg, intent, conf, db, choice=None, lat=None, lng=None, on_step=
         st.pos = (lat, lng)
     missing = []
     res = _respond(st, msg, intent, conf, db, choice, missing)
+    if CHILD_SUITABILITY_RE.search(strip_accents(msg)):
+        note = (
+            "Dữ liệu địa điểm hiện không có đánh giá phù hợp cho trẻ em; "
+            "mình không thể xác nhận mức độ an toàn hay thân thiện với trẻ."
+            if st.lang == "vi" else
+            "The place data has no child-suitability assessment, so I can't verify "
+            "whether a place is safe or child-friendly."
+        )
+        res["text"] = f"{res['text']}\n\n{note}"
+        res["_skip_llm"] = True
     if missing and res:
         names = ", ".join(f"“{m}”" for m in missing)
         note = (f"Mình chưa tìm thấy {names} trong dữ liệu địa điểm hiện có nên chưa thể đưa vào hoặc cung cấp "
@@ -1085,7 +1673,7 @@ def _respond(st, msg, intent, conf, db, choice, missing_box):
     ):
         intent = "itinerary"
     if "days" in slots and intent in CATEGORY_OF and any(
-        key in slots for key in ("dish", "wants", "places", "interests")
+        key in slots for key in ("dish", "wants", "places", "interests", "include_meals")
     ):
         intent = "itinerary"
     if is_current_location_request(msg) and slots.get("places"):
@@ -1102,12 +1690,14 @@ def _respond(st, msg, intent, conf, db, choice, missing_box):
     if raw_places:                                   # chỉ giữ tên khớp được với dữ liệu; còn lại báo thẳng là không tìm thấy
         zone_fragments = {
             sp for sp in raw_places
-            if slots.get("zone") and _zone_fragment(sp, slots["zone"])
+            if slots.get("zone")
+            and _zone_fragment(sp, slots["zone"])
+            and _area_location_context(msg, sp)
         }
         known = [
             sp for sp in raw_places
-            if area_of(sp)
-            or find_place(db, [sp], sp)
+            if sp not in zone_fragments
+            and (area_of(sp) or find_place(db, [sp], sp))
         ]
         missing_box[:] = list(dict.fromkeys(
             phrase_around(msg, sp)
@@ -1152,10 +1742,30 @@ def _respond(st, msg, intent, conf, db, choice, missing_box):
         intent = "itinerary" if "days" in slots else ("attraction" if slots.get("interests") else "unclear")
     if intent == "modify_itinerary" and not st.plan:
         intent = "itinerary"
+    contextual_nearby = bool(CONTEXTUAL_NEARBY_RE.search(strip_accents(msg)))
+    if (
+        contextual_nearby or RELATED_SEARCH_RE.search(strip_accents(msg))
+        or NEAR_BEACH_RE.search(strip_accents(msg))
+    ):
+        intent = st.last_search_intent or (
+            intent if intent in CATEGORY_OF else "attraction"
+        )
     capture_travel_date(st, msg, intent)
+
+    if intent in CATEGORY_OF or intent == "itinerary":
+        if area_of(msg) == "hoi_an" or slots.get("zone") == "hoi_an":
+            st.pending = st.pending_for = None
+            result = reply(
+                "Trợ lý hiện chỉ tra cứu và lập lịch bằng POI ở Đà Nẵng; "
+                "dữ liệu Hội An/Quảng Nam nằm ngoài phạm vi hỗ trợ.",
+                steps,
+            )
+            result["_skip_llm"] = True
+            return result
 
     is_modify = bool(st.plan) and not (intent == "itinerary" and "days" in slots) and bool(
         intent == "modify_itinerary" or wants_remove(msg) or wants_add(msg)
+        or wants_replace(msg) or slots.get("budget_vnd") is not None
         or "early" in slots or "start_time" in slots)
     if not is_modify:
         merge_slots(st, slots)
@@ -1172,6 +1782,24 @@ def _respond(st, msg, intent, conf, db, choice, missing_box):
         place = find_place(db, slots.get("places", []), msg)
         if place:
             steps.append(f"Đã nhận ra địa điểm trong dữ liệu: {compose.short(place.name)}")
+    if contextual_nearby and place is None:
+        place = (
+            place_repo.get(db, st.last_place_id)
+            if st.last_place_id is not None
+            else None
+        ) or _previous_assistant_place(db, st)
+        if place is not None:
+            st.last_place_id = place.id
+            steps.append(
+                f"Đang dùng địa điểm gần nhất trong hội thoại: {compose.short(place.name)}"
+            )
+        else:
+            clarification = (
+                "Bạn muốn tìm gần địa điểm nào? Hãy nhắc tên một nơi trong dữ liệu để mình lọc chính xác."
+                if lang == "vi"
+                else "Which place should I search near? Name a place from the database so I can filter accurately."
+            )
+            return reply(clarification, steps)
 
     if conf < 0.40 and not slots and not st.plan and not st.pending_for:
         st.pending = st.pending_for = "clarify_reply"
