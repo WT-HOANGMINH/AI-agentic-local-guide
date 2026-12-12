@@ -35,6 +35,18 @@ def test_production_startup_checks_schema_without_writing(startup_engine):
     assert all(statement.lstrip().startswith("SELECT ") for statement in statements)
 
 
+def test_production_startup_requires_oauth_table_without_creating_it(startup_engine):
+    existing_tables = [
+        table for table in main.Base.metadata.sorted_tables if table.name != "oauth_identities"
+    ]
+    main.Base.metadata.create_all(startup_engine, tables=existing_tables)
+
+    with pytest.raises(RuntimeError, match=r"readiness check failed \(oauth_identities\)"):
+        main.startup_event()
+
+    assert not inspect(startup_engine).has_table("oauth_identities")
+
+
 @pytest.mark.parametrize("existing_users_table", [False, True])
 def test_production_startup_rejects_missing_schema_without_repairing_it(
     startup_engine, existing_users_table,

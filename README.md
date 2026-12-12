@@ -156,13 +156,21 @@ SECRET_KEY=
 
 #### Đăng nhập
 
-Đăng ký và đăng nhập bằng email và mật khẩu. Các luồng Google và Facebook đang tạm ngừng ở API và giao diện.
+Người dùng có thể đăng ký và đăng nhập bằng email, Google hoặc Facebook. Nếu email đã có tài khoản DaNangGuide, đăng nhập vào tài khoản hiện có trước, bấm tên tài khoản rồi chọn nhà cung cấp để liên kết. Sau đó các lần đăng nhập OAuth dùng định danh đã liên kết.
+
+Khi chạy local, dùng cùng hostname cho trang, API và callback. Có thể mở `http://127.0.0.1:8000/app/login.html` và thiết lập callback theo `.env.example`. Đăng ký đúng từng URL callback trong Google Cloud Console và Meta for Developers.
 
 #### Cấu hình production trên Render
 
 Đặt `APP_ENV=production`, `DATABASE_URL` của Neon PostgreSQL và `SECRET_KEY` ngẫu nhiên trong **Environment** của web service. Startup production kiểm tra schema bằng câu lệnh đọc. Chuẩn bị và kiểm tra schema trên database thử trước mọi thay đổi production đã được duyệt.
 
+Trước deploy, xác nhận Neon có bảng `oauth_identities` với khóa chính `(provider, subject)`, khóa duy nhất `(user_id, provider)` và khóa ngoại `users(id)` với `ON DELETE CASCADE`. Nếu thiếu bảng và ứng dụng dùng schema `public`, áp dụng thủ công [migration tạo bảng](backend/migrations/001_create_oauth_identities.sql) sau khi được duyệt. Tài khoản database của Render cần quyền đọc và ghi bảng. Migration giữ nguyên tài khoản và dữ liệu lịch trình.
+
 Nếu FastAPI phục vụ web và API cùng origin, đặt cả `FRONTEND_URL` và `PUBLIC_ORIGIN` thành origin HTTPS của dịch vụ. Khi tách dịch vụ, `FRONTEND_URL` là origin HTTPS của frontend và `PUBLIC_ORIGIN` là origin HTTPS của backend. Định nghĩa `window.LOCAL_GUIDE_API_BASE` với origin backend trước khi tải `js/config.js` ở frontend. Chỉ dùng dịch vụ backend chạy đúng bản đã duyệt.
+
+Trong Render Environment, đặt `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FACEBOOK_APP_ID` và `FACEBOOK_APP_SECRET`. Với web và API cùng chạy ở `https://danang-guide.onrender.com`, dùng `https://danang-guide.onrender.com/auth/google/callback` cho `GOOGLE_REDIRECT_URI` và `https://danang-guide.onrender.com/auth/facebook/callback` cho `FACEBOOK_REDIRECT_URI`. Khai báo đúng các URL này ở từng nhà cung cấp. Kiểm tra app Meta đã cho phép đối tượng dùng thử hoặc người dùng công khai tương ứng với cách phát hành.
+
+Production mặc định giữ `FACEBOOK_ALLOW_EMAILLESS_SIGNUP=false`. Người dùng Facebook không chia sẻ email vẫn có thể đăng nhập bằng email/mật khẩu rồi liên kết Facebook. Muốn tạo tài khoản mới trực tiếp khi Facebook thiếu email, kiểm tra và duyệt riêng thay đổi cho `users.email` cho phép nhiều giá trị `NULL` nhưng vẫn giữ tính duy nhất của email thật. Xác nhận bản rollback cũng đọc được tài khoản có email `NULL`.
 
 Web service dùng nhánh `hiep` trong Blueprint và deploy thủ công. Kiểm tra `/api/health/database` trả HTTP 200 với dialect PostgreSQL và số lượng POI hợp lý sau khi deploy. Nếu cần trả lời bằng Ollama, cấu hình địa chỉ `OLLAMA_BASE_URL` có thể truy cập từ Render và model đã cài.
 

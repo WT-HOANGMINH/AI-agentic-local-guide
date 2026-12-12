@@ -36,10 +36,12 @@ test("a local static frontend still calls the local FastAPI port", () => {
 });
 
 for (const page of ["login.html", "register.html"]) {
-  test(`${page} keeps the password form with social sign-in disabled`, () => {
+  test(`${page} offers password, Google, and Facebook sign-in`, () => {
     const markup = fs.readFileSync(path.join(frontend, page), "utf8");
     assert.match(markup, /<form\b/i);
     assert.match(markup, /type=["']password["']/i);
-    assert.doesNotMatch(markup, /id=["'](?:google|facebook)-(?:login|register)["']/i);
+    assert.match(markup, /data-oauth-provider="google"/);
+    assert.match(markup, /data-oauth-provider="facebook"/);
+    assert.doesNotMatch(markup, /Đăng nhập qua Google và Facebook tạm ngừng/);
   });
 }

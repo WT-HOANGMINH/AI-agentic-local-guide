@@ -1,5 +1,7 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
+import re
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class UserRegister(BaseModel):
@@ -11,10 +13,17 @@ class UserRegister(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
-    email: str
+    email: str | None
     role: str
     is_active: bool = True
     created_at: datetime | None = None
+
+    @field_validator("email")
+    @classmethod
+    def hide_legacy_facebook_placeholder(cls, email: str | None) -> str | None:
+        if email is not None and re.fullmatch(r"[0-9a-f]{32}@facebook\.invalid", email):
+            return None
+        return email
 
     class Config:
         from_attributes = True

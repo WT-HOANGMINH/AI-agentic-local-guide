@@ -11,7 +11,7 @@ from backend.main import app
 from backend.models.user import User
 
 
-def test_password_registration_login_and_profile_with_provider_routes_disabled(monkeypatch):
+def test_password_registration_login_and_profile_with_oauth_enabled(monkeypatch):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -26,7 +26,8 @@ def test_password_registration_login_and_profile_with_provider_routes_disabled(m
     monkeypatch.setitem(app.dependency_overrides, get_db, test_database)
     email = "test-member@example.com"
     password = f"test-{uuid4().hex}"
-    client = TestClient(app)
+    origin = "http://127.0.0.1:8000"
+    client = TestClient(app, base_url=origin)
 
     try:
         registration = client.post(
@@ -51,7 +52,8 @@ def test_password_registration_login_and_profile_with_provider_routes_disabled(m
         assert profile.status_code == 200
         assert profile.json()["email"] == email
         assert profile.json()["id"] == registration.json()["id"]
-        assert client.post("/auth/logout").status_code == 204
+        assert client.get("/auth/me").json()["id"] == registration.json()["id"]
+        assert client.post("/auth/logout", headers={"Origin": origin}).status_code == 204
         assert client.get("/auth/me").status_code == 401
     finally:
         client.close()
@@ -59,12 +61,12 @@ def test_password_registration_login_and_profile_with_provider_routes_disabled(m
 
 
 @pytest.mark.parametrize("name", ["login", "register"])
-def test_auth_pages_keep_password_form_and_remove_provider_controls(name):
+def test_auth_pages_keep_password_form_and_oauth_options(name):
     response = TestClient(app).get(f"/app/{name}.html")
     assert response.status_code == 200
     assert f'data-type="{name}"' in response.text
     assert 'id="email"' in response.text
     assert 'id="password"' in response.text
-    assert f'id="google-{name}"' not in response.text
-    assert f'id="facebook-{name}"' not in response.text
+    assert 'data-oauth-provider="google"' in response.text
+    assert 'data-oauth-provider="facebook"' in response.text
     assert "startSocialLogin" not in response.text

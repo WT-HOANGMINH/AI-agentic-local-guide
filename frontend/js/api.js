@@ -182,7 +182,7 @@ function errorMessage(data, status) {
   }
 
   return (
-    data?.error ||
+    (typeof data?.error === 'string' ? data.error : data?.error?.message) ||
     data?.message ||
     `HTTP ${status}`
   );
@@ -226,10 +226,9 @@ function validLocalToken(token) {
 // Backend vẫn phải xác thực chữ ký và quyền của JWT.
 
 function itineraryIdKey() {
-  return (
-    'lg_itinerary_server_id_' +
-    (API.user()?.email || 'guest')
-  );
+  const user = API.user();
+  const account = user?.email || (user?.id ? `user:${user.id}` : 'guest');
+  return 'lg_itinerary_server_id_' + account;
 }
 
 // ================================
@@ -300,13 +299,14 @@ const API = {
     if (!response.ok) {
 
       if (response.status === 401 && auth) {
+        this._cookieAuthenticated = false;
         localStorage.removeItem(CFG.TOKEN_KEY);
         localStorage.removeItem('lg_current_user');
       }
 
-      throw new Error(
-        errorMessage(data, response.status)
-      );
+      const error = new Error(errorMessage(data, response.status));
+      error.status = response.status;
+      throw error;
     }
 
     return data;
@@ -446,7 +446,11 @@ const API = {
   // ĐĂNG XUẤT
   // ==============================
 
-  logout() {
+  async logout() {
+    if (!CFG.USE_MOCK) {
+      await this.request('/auth/logout', { method: 'POST' });
+    }
+    this._cookieAuthenticated = false;
     localStorage.removeItem(
       CFG.TOKEN_KEY
     );
@@ -497,45 +501,42 @@ async getProfile() {
     return this.user();
   }
 
+  let result;
   try {
-    const result = await this.request(
-      '/auth/me',
-      {
-        auth: true
-      }
-    );
-
-    // Backend da xac thuc phien dang nhap
+    // Ưu tiên phiên cookie đã được backend xác nhận trên cả trang thường và trang callback.
+    result = await this.request('/auth/me');
+    if (!result?.id) throw new Error('Backend không xác nhận tài khoản đăng nhập.');
     this._cookieAuthenticated = true;
-
-    const user = {
-      id: result.id,
-
-      name:
-        result.username ||
-        result.name ||
-        result.email,
-
-      email: result.email,
-
-      role: result.role
-    };
-
-    store.set('lg_current_user', user);
-
-    return user;
-
+    localStorage.removeItem(CFG.TOKEN_KEY);
   } catch (error) {
-
-    // Khong xac thuc duoc phien
     this._cookieAuthenticated = false;
+    if (error.status !== 401 && error.status !== 403) throw error;
 
-    if (!this.isLogged()) {
+    // Các phiên email từ phiên bản cũ vẫn có thể xác thực bằng Bearer.
+    if (!validLocalToken(localStorage.getItem(CFG.TOKEN_KEY))) {
+      localStorage.removeItem(CFG.TOKEN_KEY);
+      localStorage.removeItem('lg_current_user');
       return null;
     }
-
-    throw error;
+    try {
+      result = await this.request('/auth/me', { auth: true });
+      if (!result?.id) throw new Error('Backend không xác nhận tài khoản đăng nhập.');
+    } catch (legacyError) {
+      if (legacyError.status !== 401 && legacyError.status !== 403) throw legacyError;
+      localStorage.removeItem(CFG.TOKEN_KEY);
+      localStorage.removeItem('lg_current_user');
+      return null;
+    }
   }
+
+  const user = {
+    id: result.id,
+    name: result.username || result.name || result.email,
+    email: result.email,
+    role: result.role
+  };
+  store.set('lg_current_user', user);
+  return user;
 },
 
   // ==============================

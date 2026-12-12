@@ -43,7 +43,7 @@
         </h1>
 
         <!-- Khu vực thông báo -->
-        <div id="message" role="status"></div>
+        <div id="message" role="status" aria-live="polite"></div>
 
         <!-- Form đăng ký bằng email -->
         <form id="auth-form" data-type="register">
@@ -101,6 +101,21 @@
 
         </form>
 
+        <div class="d-flex align-items-center gap-3 my-4 small text-body-secondary">
+          <span class="flex-grow-1 border-top" aria-hidden="true"></span>
+          Hoặc đăng ký bằng
+          <span class="flex-grow-1 border-top" aria-hidden="true"></span>
+        </div>
+
+        <div class="d-grid gap-2">
+          <button type="button" class="btn btn-outline-secondary py-2" data-oauth-provider="google">
+            <span data-oauth-label>Đăng ký với Google</span>
+          </button>
+          <button type="button" class="btn btn-outline-primary py-2" data-oauth-provider="facebook">
+            <span data-oauth-label>Đăng ký với Facebook</span>
+          </button>
+        </div>
+
         <!-- Chuyển sang đăng nhập -->
         <p class="mt-4 mb-0 text-center muted">
           Đã có tài khoản?
@@ -125,13 +140,13 @@
   <script src="js/data.js"></script>
 
   <!-- API -->
-  <script src="js/api.js?v=chat-history-2"></script>
+  <script src="js/api.js?v=oauth-restore-1"></script>
 
   <!-- Giao diện chung -->
-  <script src="js/common.js?v=chat-widget-layout-3"></script>
+  <script src="js/common.js?v=oauth-restore-1"></script>
 
   <!-- Đăng ký email -->
-  <script src="js/auth.js"></script>
+  <script src="js/auth.js?v=oauth-restore-1"></script>
 
 </body>
 </html>

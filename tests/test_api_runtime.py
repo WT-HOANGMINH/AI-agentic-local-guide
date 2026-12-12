@@ -6,6 +6,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 from backend import database as database_module
 from backend import main
@@ -546,77 +547,108 @@ def test_chat_stream_hides_place_count_in_progress_step(monkeypatch):
     assert "(49 địa điểm)" not in response.text
 
 
-def _assert_oauth_is_disabled(response):
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "oauth_disabled"
-    assert response.headers["Cache-Control"] == "no-store"
-    assert "set-cookie" not in response.headers
-    assert "location" not in response.headers
-
-
-def test_disabled_google_oauth_with_missing_configuration(monkeypatch):
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "")
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "")
-    response = TestClient(app).get("/auth/google/url")
-    _assert_oauth_is_disabled(response)
-
-
-def test_disabled_google_oauth_url_does_not_issue_state_cookie(monkeypatch):
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.setenv(
-        "GOOGLE_REDIRECT_URI",
-        "https://guide.example/auth/google/callback",
-    )
-    response = TestClient(app).get("/auth/google/url")
-    _assert_oauth_is_disabled(response)
-    assert "auth_url" not in response.json()
-
-
-def test_disabled_google_oauth_stays_off_in_production_without_callback(monkeypatch):
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+def _configure_oauth_provider(monkeypatch, provider, origin):
+    if provider == "google":
+        monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-google-client")
+        monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-google-secret")
+    else:
+        monkeypatch.setenv("FACEBOOK_APP_ID", "test-facebook-app")
+        monkeypatch.setenv("FACEBOOK_APP_SECRET", "test-facebook-secret")
     monkeypatch.setattr(auth, "IS_PRODUCTION", True)
-    monkeypatch.delenv("GOOGLE_REDIRECT_URI", raising=False)
-
-    response = TestClient(app).get("/auth/google/url")
-
-    _assert_oauth_is_disabled(response)
-
-
-def test_disabled_google_oauth_callback_with_unmatched_state():
-    response = TestClient(app).get(
-        "/auth/google/callback",
-        params={"code": "test-code", "state": "unmatched-state"},
-    )
-    _assert_oauth_is_disabled(response)
+    monkeypatch.setenv("FRONTEND_URL", origin)
+    monkeypatch.setenv("PUBLIC_ORIGIN", origin)
+    redirect = f"{origin}/auth/{provider}/callback"
+    monkeypatch.setenv(f"{provider.upper()}_REDIRECT_URI", redirect)
+    return redirect
 
 
-def test_disabled_google_oauth_callback_never_exchanges_code_or_creates_session(monkeypatch):
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.setenv(
-        "GOOGLE_REDIRECT_URI",
-        "http://127.0.0.1:8000/auth/google/callback",
-    )
-    monkeypatch.setenv("FRONTEND_URL", "")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "")
-    def unexpected_provider_call(*args, **kwargs):
-        pytest.fail("Disabled Google callback contacted the OAuth provider")
+@pytest.mark.parametrize(
+    ("provider", "host", "cookie_name"),
+    [
+        ("google", "accounts.google.com", auth.STATE_COOKIE),
+        ("facebook", "www.facebook.com", auth.FACEBOOK_STATE_COOKIE),
+    ],
+)
+def test_oauth_start_sets_signed_browser_state(monkeypatch, provider, host, cookie_name):
+    origin = "https://guide.example.test"
+    redirect = _configure_oauth_provider(monkeypatch, provider, origin)
+    with TestClient(app, base_url=origin) as client:
+        response = client.get(f"/auth/{provider}/url")
 
-    monkeypatch.setattr(auth.httpx, "post", unexpected_provider_call)
-    monkeypatch.setattr(auth.id_token, "verify_oauth2_token", unexpected_provider_call)
-    client = TestClient(app)
-    state = "test-google-state"
-    client.cookies.set(auth.STATE_COOKIE, state)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    oauth_url = urlsplit(response.json()["auth_url"])
+    assert oauth_url.hostname == host
+    params = parse_qs(oauth_url.query)
+    assert params["redirect_uri"] == [redirect]
+    assert params["response_type"] == ["code"]
+    state = params["state"][0]
+    cookie = response.cookies[cookie_name]
+    assert cookie != state
+    assert auth.oauth_service.read_oauth_flow(cookie, provider, state) is not None
+    cookie_header = response.headers["set-cookie"].lower()
+    assert all(flag in cookie_header for flag in ("httponly", "secure", "samesite=lax"))
+    if provider == "google":
+        assert params["nonce"][0]
 
-    response = client.get(
-        "/auth/google/callback",
-        params={"code": "authorization-code", "state": state},
+
+@pytest.mark.parametrize("provider", ["google", "facebook"])
+def test_oauth_start_rejects_missing_production_configuration(monkeypatch, provider):
+    origin = "https://guide.example.test"
+    _configure_oauth_provider(monkeypatch, provider, origin)
+    monkeypatch.delenv(f"{provider.upper()}_REDIRECT_URI")
+
+    response = TestClient(app, base_url=origin).get(f"/auth/{provider}/url")
+
+    assert response.status_code == 503
+    assert f"{provider.upper()}_REDIRECT_URI" in response.json()["error"]
+    assert "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("provider", ["google", "facebook"])
+def test_oauth_callback_requires_state_before_provider_io(monkeypatch, provider):
+    origin = "https://guide.example.test"
+    _configure_oauth_provider(monkeypatch, provider, origin)
+
+    def forbidden_provider_call(*args, **kwargs):
+        pytest.fail("An OAuth callback with invalid state reached the provider")
+
+    monkeypatch.setattr(auth.oauth_service, f"{provider}_profile", forbidden_provider_call)
+    response = TestClient(app, base_url=origin).get(
+        f"/auth/{provider}/callback",
+        params={"code": "unused-code", "state": "invalid-state"},
         follow_redirects=False,
     )
+    assert response.status_code == 400
+    assert auth.SESSION_COOKIE not in response.cookies
 
-    _assert_oauth_is_disabled(response)
+
+def test_google_callback_uses_exact_redirect_and_signs_in(monkeypatch):
+    origin = "https://guide.example.test"
+    redirect = _configure_oauth_provider(monkeypatch, "google", origin)
+    email = "google-callback-runtime@example.com"
+    with TestClient(app, base_url=origin) as client:
+        start = client.get("/auth/google/url")
+        assert start.status_code == 200
+        params = parse_qs(urlsplit(start.json()["auth_url"]).query)
+
+        def verified_profile(client_id, client_secret, redirect_uri, code, nonce):
+            assert client_id == "test-google-client"
+            assert redirect_uri == redirect and code == "authorization-code"
+            assert nonce == params["nonce"][0]
+            return auth.oauth_service.OAuthProfile("runtime-google-subject", email, "Google Runtime")
+
+        monkeypatch.setattr(auth.oauth_service, "google_profile", verified_profile)
+        response = client.get(
+            "/auth/google/callback",
+            params={"code": "authorization-code", "state": params["state"][0]},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == f"{origin}/app/index.html?auth=success&provider=google"
+        assert auth.SESSION_COOKIE in client.cookies
+        assert auth.STATE_COOKIE not in client.cookies
+        assert client.get("/auth/me").json()["email"] == email
 
 
 def test_database_readiness_reports_engine_and_place_count():
@@ -628,13 +660,14 @@ def test_database_readiness_reports_engine_and_place_count():
 
 
 def test_production_oauth_session_cookie_supports_cross_site_frontend(monkeypatch):
-    from types import SimpleNamespace
-
     monkeypatch.setattr(auth, "IS_PRODUCTION", True)
     user = SimpleNamespace(id=1, username="oauth-user", role="user")
     response = auth._oauth_session_response(user, "google")
 
-    session_cookie = response.headers["set-cookie"].lower()
+    session_cookie = next(
+        cookie.lower() for cookie in response.headers.getlist("set-cookie")
+        if cookie.startswith(f"{auth.SESSION_COOKIE}=")
+    )
     assert "samesite=none" in session_cookie
     assert "secure" in session_cookie
     assert "httponly" in session_cookie
@@ -662,26 +695,3 @@ def test_oauth_redirect_keeps_app_path_for_same_origin_frontend(monkeypatch):
         "https://guide.example/app/index.html"
         "?auth=success&provider=google"
     )
-
-
-def test_disabled_facebook_oauth_with_missing_configuration(monkeypatch):
-    monkeypatch.delenv("FACEBOOK_APP_ID", raising=False)
-    monkeypatch.delenv("FACEBOOK_APP_SECRET", raising=False)
-    response = TestClient(app).get("/auth/facebook/url")
-    _assert_oauth_is_disabled(response)
-
-
-def test_disabled_facebook_oauth_callback_with_unmatched_state():
-    response = TestClient(app).get(
-        "/auth/facebook/callback",
-        params={"code": "test-code", "state": "unmatched-state"},
-    )
-    _assert_oauth_is_disabled(response)
-
-
-def test_disabled_facebook_oauth_url_does_not_issue_state_cookie(monkeypatch):
-    monkeypatch.setenv("FACEBOOK_APP_ID", "test-app-id")
-    monkeypatch.setenv("FACEBOOK_APP_SECRET", "test-app-secret")
-    response = TestClient(app).get("/auth/facebook/url")
-    _assert_oauth_is_disabled(response)
-    assert "auth_url" not in response.json()
