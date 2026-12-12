@@ -21,7 +21,7 @@ services:
       --port $PORT
     healthCheckPath: /api/health/database
 
-    autoDeployTrigger: 'off'
+    autoDeployTrigger: checksPass
 
     envVars:
       - key: PYTHON_VERSION

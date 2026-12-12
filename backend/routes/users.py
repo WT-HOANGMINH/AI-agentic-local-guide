@@ -1,9 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from backend.auth_utils import get_current_user, require_admin
 from backend.database import get_db
-from backend.models.user import User
+from backend.models.ai_chat import AIChatConversation, AIChatMessage
+from backend.models.favorite import Favorite
+from backend.models.itinerary import Itinerary, ItineraryIdempotency, ItineraryItem
+from backend.models.preference import UserPreference
+from backend.models.user import OAuthIdentity, User
 from backend.schemas.user import (
     ChangePasswordRequest,
     UserListResponse,
@@ -195,14 +200,33 @@ def delete_user(
             detail="Bạn không thể tự xóa tài khoản quản trị của chính mình"
         )
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
+    # Lock the parent on PostgreSQL so concurrent FK inserts cannot attach new rows.
+    target_id = db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    if target_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy người dùng cần xóa"
         )
 
-    db.delete(user)
+    itinerary_ids = select(Itinerary.id).where(Itinerary.user_id == target_id)
+    conversation_ids = select(AIChatConversation.id).where(AIChatConversation.user_id == target_id)
+
+    # Delete in dependency order, including on SQLite connections without FK cascades.
+    for statement in (
+        delete(ItineraryIdempotency).where(or_(
+            ItineraryIdempotency.user_id == target_id,
+            ItineraryIdempotency.itinerary_id.in_(itinerary_ids),
+        )),
+        delete(ItineraryItem).where(ItineraryItem.itinerary_id.in_(itinerary_ids)),
+        delete(Itinerary).where(Itinerary.user_id == target_id),
+        delete(AIChatMessage).where(AIChatMessage.conversation_id.in_(conversation_ids)),
+        delete(AIChatConversation).where(AIChatConversation.user_id == target_id),
+        delete(Favorite).where(Favorite.user_id == target_id),
+        delete(UserPreference).where(UserPreference.user_id == target_id),
+        delete(OAuthIdentity).where(OAuthIdentity.user_id == target_id),
+        delete(User).where(User.id == target_id),
+    ):
+        db.execute(statement, execution_options={"synchronize_session": False})
     db.commit()
 
     return {

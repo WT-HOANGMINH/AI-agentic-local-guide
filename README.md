@@ -172,7 +172,9 @@ Trong Render Environment, đặt `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FA
 
 Production mặc định giữ `FACEBOOK_ALLOW_EMAILLESS_SIGNUP=false`. Người dùng Facebook không chia sẻ email vẫn có thể đăng nhập bằng email/mật khẩu rồi liên kết Facebook. Muốn tạo tài khoản mới trực tiếp khi Facebook thiếu email, kiểm tra và duyệt riêng thay đổi cho `users.email` cho phép nhiều giá trị `NULL` nhưng vẫn giữ tính duy nhất của email thật. Xác nhận bản rollback cũng đọc được tài khoản có email `NULL`.
 
-Web service dùng nhánh `hiep` trong Blueprint và deploy thủ công. Kiểm tra `/api/health/database` trả HTTP 200 với dialect PostgreSQL và số lượng POI hợp lý sau khi deploy. Nếu cần trả lời bằng Ollama, cấu hình địa chỉ `OLLAMA_BASE_URL` có thể truy cập từ Render và model đã cài.
+Web service dùng nhánh `hiep`. Khi push lên nhánh này, GitHub Actions chạy kiểm thử và Render tự deploy sau khi CI đạt. Trên service hiện có, kiểm tra **Settings → Deploy → Auto-Deploy** đang đặt là **After CI Checks Pass**. Bỏ `[skip render]` khỏi thông điệp commit nếu muốn tự deploy.
+
+Kiểm tra `/api/health/database` trả HTTP 200 với dialect PostgreSQL và số lượng POI hợp lý sau khi deploy. Nếu cần trả lời bằng Ollama, cấu hình địa chỉ `OLLAMA_BASE_URL` có thể truy cập từ Render và model đã cài.
 
 ---
 
