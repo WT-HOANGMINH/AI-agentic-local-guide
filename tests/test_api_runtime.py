@@ -18,6 +18,27 @@ from backend.routes.ai_guide import ChatRequest
 from backend.services import llm_service
 
 
+@pytest.mark.parametrize("path", [
+    "/app/",
+    "/app/places.html",
+    "/app/itinerary.html",
+    "/app/js/common.js?v=itinerary-planner-1",
+    "/app/css/itinerary.css?v=itinerary-view-1",
+])
+def test_frontend_assets_revalidate_between_releases(path):
+    client = TestClient(app)
+    response = client.get(path, headers={"If-None-Match": '"previous-release"'})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+    unchanged = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+
+    assert unchanged.status_code == 304
+    assert unchanged.headers["cache-control"] == "no-cache"
+    assert unchanged.content == b""
+
+
 def test_request_analysis_uses_validated_json_and_conversation_history(monkeypatch):
     request = {}
 

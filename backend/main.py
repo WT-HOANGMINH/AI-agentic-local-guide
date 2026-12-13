@@ -2,14 +2,14 @@ import mimetypes
 import os
 from urllib.parse import urlsplit
 
-from fastapi.responses import RedirectResponse
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.types import Scope
 
 from backend.database import engine, Base
 from backend.models.user import User
@@ -274,6 +274,20 @@ app.include_router(agent_router)
 # Mount Frontend
 # ==============================================================
 
+class FrontendStaticFiles(StaticFiles):
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        if os.path.splitext(full_path)[1].lower() in (".html", ".css", ".js"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 frontend_dir = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "frontend",
@@ -282,7 +296,7 @@ frontend_dir = os.path.join(
 if os.path.isdir(frontend_dir):
     app.mount(
         "/app",
-        StaticFiles(directory=frontend_dir, html=True),
+        FrontendStaticFiles(directory=frontend_dir, html=True),
         name="frontend_app",
     )
 
