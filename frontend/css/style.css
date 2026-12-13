@@ -26,6 +26,106 @@ body {
   padding-top: 25px;
 }
 
+.itinerary-picker {
+  width: min(100% - 2rem, 31rem);
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid #d5e2ed;
+  border-radius: 20px;
+  background: #f8fbff;
+  color: var(--heading);
+  box-shadow: 0 20px 54px rgb(11 31 51 / 24%);
+  overflow: auto;
+}
+
+.itinerary-picker::backdrop {
+  background: rgb(11 31 51 / 57%);
+}
+
+.itinerary-picker form {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 4vw, 1.625rem);
+}
+
+.itinerary-picker-header,
+.itinerary-picker-actions {
+  display: flex;
+  align-items: start;
+  gap: .75rem;
+}
+
+.itinerary-picker-header {
+  justify-content: space-between;
+}
+
+.itinerary-picker-header h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 750;
+}
+
+.itinerary-picker-header p {
+  margin: .25rem 0 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.itinerary-picker-field,
+.itinerary-picker-new {
+  display: grid;
+  gap: .375rem;
+  min-width: 0;
+}
+
+.itinerary-picker-field {
+  font-size: .923rem;
+  font-weight: 650;
+}
+
+.itinerary-picker-new {
+  gap: .8rem;
+  padding: .875rem;
+  border: 1px solid #d5e2ed;
+  border-radius: 12px;
+  background: #eef5fc;
+}
+
+.itinerary-picker-new[hidden] {
+  display: none;
+}
+
+.itinerary-picker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: .75rem;
+}
+
+.itinerary-picker-optional {
+  color: var(--text);
+  font-size: .8rem;
+  font-weight: 500;
+}
+
+.itinerary-picker-error {
+  margin: 0;
+  padding: .625rem .75rem;
+  border-radius: 8px;
+  background: #fbe9e8;
+  color: #882522;
+  font-size: .875rem;
+}
+
+.itinerary-picker-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 420px) {
+  .itinerary-picker-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ==========================================
    NAVBAR - THANH DIEU HUONG
 ========================================== */

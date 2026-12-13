@@ -225,10 +225,17 @@ function validLocalToken(token) {
 // Kiểm tra ở đây chỉ để cập nhật giao diện.
 // Backend vẫn phải xác thực chữ ký và quyền của JWT.
 
-function itineraryIdKey() {
+function itineraryAccountKey() {
   const user = API.user();
-  const account = user?.email || (user?.id ? `user:${user.id}` : 'guest');
-  return 'lg_itinerary_server_id_' + account;
+  return user?.email || (user?.id ? `user:${user.id}` : 'guest');
+}
+
+function itineraryIdKey() {
+  return 'lg_itinerary_server_id_' + itineraryAccountKey();
+}
+
+function savedItinerariesKey() {
+  return 'lg_saved_itineraries_' + itineraryAccountKey();
 }
 
 // ================================
@@ -905,28 +912,30 @@ async getProfile() {
   // LẤY LỊCH TRÌNH
   // ==============================
 
-  async savedItineraries() {
+  async itinerarySummaries() {
     if (CFG.USE_MOCK) {
-      return store.get(
-        'lg_saved_itineraries_' + (this.user()?.email || 'guest'),
-        []
-      );
+      return store.get(savedItinerariesKey(), []);
     }
+    const result = await this.request('/itineraries/?limit=50', { auth: true });
+    return result.itineraries || [];
+  },
 
-    const result = await this.request('/itineraries/?limit=50', {
-      auth: true
-    });
-    return Promise.all((result.itineraries || []).map(async itinerary => {
-      const detail = await this.request('/itineraries/' + itinerary.id, {
-        auth: true
-      });
-      return detail;
-    }));
+  async savedItineraries() {
+    const records = await this.itinerarySummaries();
+    if (CFG.USE_MOCK) return records;
+    return Promise.all(records.map(itinerary => this.itineraryDetail(itinerary.id)));
+  },
+
+  async itineraryDetail(id) {
+    if (CFG.USE_MOCK) {
+      return store.get(savedItinerariesKey(), []).find(trip => String(trip.id) === String(id));
+    }
+    return this.request('/itineraries/' + encodeURIComponent(id), { auth: true });
   },
 
   async saveChatItinerary(itinerary) {
     if (CFG.USE_MOCK) {
-      const key = 'lg_saved_itineraries_' + (this.user()?.email || 'guest');
+      const key = savedItinerariesKey();
       const saved = store.get(key, []);
       const record = {
         id: Date.now(),
@@ -949,7 +958,7 @@ async getProfile() {
 
   async deleteSavedItinerary(id) {
     if (CFG.USE_MOCK) {
-      const key = 'lg_saved_itineraries_' + (this.user()?.email || 'guest');
+      const key = savedItinerariesKey();
       const saved = store.get(key, []);
       store.set(key, saved.filter(item => String(item.id) !== String(id)));
       return { status: 'success' };
@@ -961,213 +970,137 @@ async getProfile() {
     });
   },
 
-  async itinerary() {
+  async itinerary(preferredId) {
+    const records = await this.itinerarySummaries();
+    const selected = records.find(trip => String(trip.id) === String(preferredId))
+      || records.find(trip => String(trip.id) === String(store.get(itineraryIdKey())))
+      || records.find(trip => trip.description === 'manual_places_v1' || trip.title === 'Lịch trình Đà Nẵng')
+      || records[0];
+    if (!selected) return [];
 
-    if (CFG.USE_MOCK) {
-      return store.get(
-        'lg_itinerary_' +
-        (this.user()?.email || 'guest'),
-        []
-      );
-    }
-
-    const list = await this.request(
-      '/itineraries/?limit=50',
-      {
-        auth: true
-      }
+    const detail = await this.itineraryDetail(selected.id);
+    const itemIds = (detail.items || []).map(item => item.place_id);
+    const snapshotIds = (detail.itinerary_data?.days || []).flatMap(
+      day => (day.items || []).map(item => item.place_id)
     );
-
-    const savedId = store.get(
-      itineraryIdKey()
-    );
-
-    const records = list.itineraries || [];
-
-    const selected =
-      records.find(x => x.id === savedId) ||
-      records.find(x =>
-        x.title === 'Lịch trình Đà Nẵng'
-      );
-
-    if (!selected) {
-      return [];
-    }
-
-    store.set(
-      itineraryIdKey(),
-      selected.id
-    );
-
-    const detail = await this.request(
-      '/itineraries/' + selected.id,
-      {
-        auth: true
-      }
-    );
-
-    return (
-      detail.items || []
-    )
-      .filter(item =>
-        item.place_id != null
-      )
-      .sort((a, b) =>
-        (a.day_number - b.day_number) ||
-        (a.order_index - b.order_index)
-      )
-      .map(item => item.place_id);
+    return [...new Set([...itemIds, ...snapshotIds].filter(id => id != null))];
   },
 
-  // ==============================
-  // LƯU LỊCH TRÌNH
-  // ==============================
-
-  async saveItinerary(ids) {
-
-    const uniqueIds = [
-      ...new Set(ids.map(Number))
-    ].filter(Number.isInteger);
-
+  async createItineraryWithPlace({ title, startDate, endDate, totalDays, place, day }) {
+    const item = { place_id: place.id, day_number: day, order_index: 1 };
+    let created;
     if (CFG.USE_MOCK) {
-
-      store.set(
-        'lg_itinerary_' +
-        (this.user()?.email || 'guest'),
-        uniqueIds
-      );
-
-      return {
-        ids: uniqueIds
+      const id = Date.now();
+      created = {
+        id,
+        title,
+        start_date: startDate,
+        end_date: endDate,
+        total_days: totalDays,
+        items: [{ ...item, id, itinerary_id: id, place }]
       };
-    }
-
-    // Tìm lịch trình cũ
-    const records = await this.request(
-      '/itineraries/?limit=50',
-      {
-        auth: true
-      }
-    );
-
-    const savedId = store.get(
-      itineraryIdKey()
-    );
-
-    const current = (records.itineraries || [])
-      .find(x => String(x.id) === String(savedId));
-
-    // Nếu đã có lịch trình, kiểm tra ID
-    if (current) {
-
-      const detail = await this.request(
-        '/itineraries/' + current.id,
-        {
-          auth: true
-        }
-      );
-
-      const oldIds = (
-        detail.items || []
-      )
-        .filter(item =>
-          item.place_id != null
-        )
-        .sort((a, b) =>
-          (a.day_number - b.day_number) ||
-          (a.order_index - b.order_index)
-        )
-        .map(item => item.place_id);
-
-      // Không lưu lại nếu không thay đổi
-      if (
-        JSON.stringify(oldIds) ===
-        JSON.stringify(uniqueIds)
-      ) {
-        return {
-          ids: uniqueIds
-        };
-      }
-
-      if (uniqueIds.length > 0) {
-        await this.request(
-          `/itineraries/${current.id}/items`,
-          {
-            method: 'PUT',
-            auth: true,
-            body: {
-              items: uniqueIds.map((placeId, index) => ({
-                place_id: placeId,
-                day_number: 1,
-                order_index: index + 1
-              }))
-            }
-          }
-        );
-        store.set(itineraryIdKey(), current.id);
-        return {
-          ids: uniqueIds,
-          id: current.id
-        };
-      }
-    }
-
-    // Xóa lịch trình nếu không còn địa điểm
-    if (uniqueIds.length === 0) {
-
-      if (current) {
-        await this.request(
-          '/itineraries/' + current.id,
-          {
-            method: 'DELETE',
-            auth: true
-          }
-        );
-      }
-
-      localStorage.removeItem(
-        itineraryIdKey()
-      );
-
-      return {
-        ids: []
-      };
-    }
-
-    // Tạo lịch trình mới
-    const created = await this.request(
-      '/itineraries/',
-      {
+      const records = store.get(savedItinerariesKey(), []);
+      store.set(savedItinerariesKey(), [created, ...records]);
+    } else {
+      created = await this.request('/itineraries/', {
         method: 'POST',
         auth: true,
-
         body: {
-          title: 'Lịch trình Đà Nẵng',
-
-          total_days: 1,
-
-          items: uniqueIds.map(
-            (placeId, index) => ({
-              place_id: placeId,
-              day_number: 1,
-              order_index: index + 1
-            })
-          )
+          title,
+          start_date: startDate,
+          end_date: endDate,
+          total_days: totalDays,
+          items: [item]
         }
+      });
+    }
+    store.set(itineraryIdKey(), created.id);
+    return created;
+  },
+
+  async addPlaceToItinerary(itineraryId, place, day) {
+    let added;
+    if (CFG.USE_MOCK) {
+      const records = store.get(savedItinerariesKey(), []);
+      const itinerary = records.find(item => String(item.id) === String(itineraryId));
+      if (!itinerary) throw new Error('Không tìm thấy lịch trình.');
+      if (day < 1 || day > itinerary.total_days) throw new Error('Ngày đã chọn không có trong lịch trình.');
+
+      const items = itinerary.items ||= [];
+      const snapshot = itinerary.itinerary_data?.days?.find(entry => entry.day_number === day);
+      const dayItems = items.filter(item => item.day_number === day);
+      const snapshotItems = snapshot?.items || [];
+      if ([...dayItems, ...snapshotItems].some(item => Number(item.place_id) === place.id)) {
+        throw new Error('Địa điểm đã có trong ngày này.');
       }
-    );
+      const order = Math.max(
+        0,
+        ...dayItems.map(item => Number(item.order_index) || 0),
+        ...snapshotItems.map(item => Number(item.order) || 0)
+      ) + 1;
+      const latestId = Math.max(0, ...items.map(item => Number(item.id) || 0));
+      added = {
+        id: Math.max(Date.now(), latestId + 1),
+        itinerary_id: itineraryId,
+        place_id: place.id,
+        day_number: day,
+        order_index: order,
+        place
+      };
+      items.push(added);
+      if (snapshot) {
+        (snapshot.items ||= []).push({ order, kind: 'visit', place_id: place.id, title: place.name });
+      }
+      store.set(savedItinerariesKey(), records);
+    } else {
+      added = await this.request('/itineraries/' + encodeURIComponent(itineraryId) + '/items', {
+        method: 'POST',
+        auth: true,
+        body: { place_id: place.id, day_number: day }
+      });
+    }
+    store.set(itineraryIdKey(), itineraryId);
+    return added;
+  },
 
-    store.set(
-      itineraryIdKey(),
-      created.id
+  async deleteItineraryItem(itineraryId, itemId) {
+    if (CFG.USE_MOCK) {
+      const records = store.get(savedItinerariesKey(), []);
+      const itinerary = records.find(item => String(item.id) === String(itineraryId));
+      const index = itinerary?.items?.findIndex(item => String(item.id) === String(itemId)) ?? -1;
+      if (index < 0) throw new Error('Không tìm thấy điểm dừng.');
+      const [removed] = itinerary.items.splice(index, 1);
+      const day = itinerary.itinerary_data?.days?.find(entry => entry.day_number === removed.day_number);
+      const snapshotIndex = day?.items?.findIndex(item => (
+        item.order === removed.order_index && item.place_id === removed.place_id
+      )) ?? -1;
+      if (snapshotIndex >= 0) day.items.splice(snapshotIndex, 1);
+      store.set(savedItinerariesKey(), records);
+      return { status: 'success' };
+    }
+    return this.request(
+      '/itineraries/' + encodeURIComponent(itineraryId) + '/items/' + encodeURIComponent(itemId),
+      { method: 'DELETE', auth: true }
     );
+  },
 
-    return {
-      ids: uniqueIds,
-      id: created.id
-    };
+  async deleteItineraryActivity(itineraryId, dayNumber, activity) {
+    if (CFG.USE_MOCK) {
+      const records = store.get(savedItinerariesKey(), []);
+      const itinerary = records.find(item => String(item.id) === String(itineraryId));
+      const day = itinerary?.itinerary_data?.days?.find(entry => entry.day_number === dayNumber);
+      const index = day?.items?.findIndex(item => JSON.stringify(item) === JSON.stringify(activity)) ?? -1;
+      if (index < 0) throw new Error('Không tìm thấy hoạt động.');
+      day.items.splice(index, 1);
+      store.set(savedItinerariesKey(), records);
+      return { status: 'success' };
+    }
+    return this.request(
+      '/itineraries/' + encodeURIComponent(itineraryId) + '/days/' + encodeURIComponent(dayNumber)
+        + '/activities/' + encodeURIComponent(activity.order),
+      { method: 'DELETE', auth: true, body: activity }
+    );
   }
-
 };
 
 // ================================

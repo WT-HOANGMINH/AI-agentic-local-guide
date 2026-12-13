@@ -25,6 +25,7 @@ from backend.schemas.itinerary import (
     ItineraryItemsReplace,
     ItineraryItemUpdate,
     ItineraryListResponse,
+    ItineraryPlanItem,
     ItineraryResponse,
     ItineraryUpdate,
 )
@@ -95,6 +96,11 @@ def create_itinerary(
     db: Session = Depends(get_db)
 ):
     """Tạo lịch trình du lịch mới cùng danh sách các địa điểm dừng chân ban đầu."""
+    if any(item.day_number > data.total_days for item in data.items):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ngày trong lịch trình vượt quá thời lượng chuyến đi",
+        )
     new_itinerary = Itinerary(
         user_id=current_user.id,
         title=data.title.strip(),
@@ -111,11 +117,10 @@ def create_itinerary(
     )
 
     db.add(new_itinerary)
-    db.commit()
-    db.refresh(new_itinerary)
 
     # Thêm các items nếu có
     if data.items:
+        db.flush()
         for item_data in data.items:
             item = ItineraryItem(
                 itinerary_id=new_itinerary.id,
@@ -127,9 +132,9 @@ def create_itinerary(
                 estimated_cost=item_data.estimated_cost or 0.0
             )
             db.add(item)
-        db.commit()
-        db.refresh(new_itinerary)
 
+    db.commit()
+    db.refresh(new_itinerary)
     return new_itinerary
 
 
@@ -537,7 +542,7 @@ def update_itinerary(
     db: Session = Depends(get_db)
 ):
     """Cập nhật tiêu đề, mô tả, ngày tháng hoặc trạng thái chuyến đi."""
-    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).first()
+    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).with_for_update().first()
 
     if not itinerary:
         raise HTTPException(
@@ -572,7 +577,7 @@ def delete_itinerary(
     db: Session = Depends(get_db)
 ):
     """Xóa lịch trình và toàn bộ các điểm dừng chân liên quan."""
-    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).first()
+    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).with_for_update().first()
 
     if not itinerary:
         raise HTTPException(
@@ -601,6 +606,45 @@ def delete_itinerary(
 # ==============================================================
 # Quản lý từng điểm dừng chân (Items) trong lịch trình
 # ==============================================================
+
+def _lock_itinerary_for_item_edit(db: Session, itinerary_id: int, user_id: int) -> Itinerary:
+    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).with_for_update().first()
+    if itinerary is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lịch trình")
+    if itinerary.user_id != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Không có quyền chỉnh sửa lịch trình")
+    return itinerary
+
+
+def _plan_items_for_day(itinerary: Itinerary, day_number: int) -> list[dict] | None:
+    plan = itinerary.itinerary_data
+    if not isinstance(plan, dict) or not isinstance(plan.get("days"), list):
+        return None
+    for day in plan["days"]:
+        if isinstance(day, dict) and day.get("day_number") == day_number:
+            items = day.get("items", [])
+            return items if isinstance(items, list) else None
+    return None
+
+
+def _set_plan_items_for_day(itinerary: Itinerary, day_number: int, items: list[dict]) -> None:
+    plan = itinerary.itinerary_data
+    itinerary.itinerary_data = {
+        **plan,
+        "days": [
+            {**day, "items": items}
+            if isinstance(day, dict) and day.get("day_number") == day_number else day
+            for day in plan["days"]
+        ],
+    }
+
+
+def _day_items(db: Session, itinerary_id: int, day_number: int):
+    return db.query(ItineraryItem).filter(
+        ItineraryItem.itinerary_id == itinerary_id,
+        ItineraryItem.day_number == day_number,
+    )
+
 
 @router.put(
     "/{itinerary_id}/items",
@@ -713,27 +757,67 @@ def add_itinerary_item(
     db: Session = Depends(get_db)
 ):
     """Thêm một địa điểm vào ngày cụ thể trong chuyến đi."""
-    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).first()
-    if not itinerary:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lịch trình")
+    itinerary = _lock_itinerary_for_item_edit(db, itinerary_id, current_user.id)
+    day_number = item_data.day_number
+    if day_number > itinerary.total_days:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ngày trong lịch trình vượt quá thời lượng chuyến đi",
+        )
 
-    if itinerary.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Không có quyền chỉnh sửa lịch trình")
-
-    if item_data.place_id:
-        place = db.query(Place).filter(Place.id == item_data.place_id).first()
+    place_id = item_data.place_id
+    place = None
+    if place_id is not None:
+        place = db.get(Place, place_id)
         if not place:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Địa điểm không tồn tại")
 
+    day_items = _day_items(db, itinerary_id, day_number).all()
+    plan_items = _plan_items_for_day(itinerary, day_number)
+    if place_id is not None and (
+        any(item.place_id == place_id for item in day_items)
+        or any(activity.get("place_id") == place_id for activity in plan_items or [])
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Địa điểm đã có trong ngày đã chọn",
+        )
+
+    orders = {item.order_index for item in day_items if item.order_index is not None}
+    orders.update(activity["order"] for activity in plan_items or [])
+    order = item_data.order_index
+    if "order_index" not in item_data.model_fields_set or order in orders:
+        order = max(orders, default=0) + 1
+
     new_item = ItineraryItem(
         itinerary_id=itinerary.id,
-        place_id=item_data.place_id,
-        day_number=item_data.day_number,
-        order_index=item_data.order_index,
+        place_id=place_id,
+        day_number=day_number,
+        order_index=order,
         time_slot=item_data.time_slot,
         notes=item_data.notes,
-        estimated_cost=item_data.estimated_cost
+        estimated_cost=item_data.estimated_cost,
     )
+    if plan_items is not None:
+        if len(plan_items) >= 100:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Ngày đã chọn đã có 100 hoạt động",
+            )
+        start, _, end = (item_data.time_slot or "").replace("–", "-", 1).partition("-")
+        title = (place.name if place else item_data.notes or "").strip()[:200]
+        activity = ItineraryPlanItem(
+            order=order,
+            kind="visit",
+            place_id=place_id,
+            title=title or "Hoạt động",
+            start_time=start.strip()[:20] or None,
+            end_time=end.strip()[:20] or None,
+            description=item_data.notes[:2000] if item_data.notes else None,
+            address=place.address if place else None,
+            estimated_cost_vnd=item_data.estimated_cost,
+        )
+        _set_plan_items_for_day(itinerary, day_number, [*plan_items, activity.model_dump(mode="json")])
     db.add(new_item)
     db.commit()
     db.refresh(new_item)
@@ -752,18 +836,68 @@ def delete_itinerary_item(
     db: Session = Depends(get_db)
 ):
     """Xóa một địa điểm khỏi chuyến đi."""
-    itinerary = db.query(Itinerary).filter(Itinerary.id == itinerary_id).first()
-    if not itinerary:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lịch trình")
-
-    if itinerary.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Không có quyền chỉnh sửa lịch trình")
+    itinerary = _lock_itinerary_for_item_edit(db, itinerary_id, current_user.id)
 
     item = db.query(ItineraryItem).filter(ItineraryItem.id == item_id, ItineraryItem.itinerary_id == itinerary_id).first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy điểm dừng chân này")
 
+    plan_items = _plan_items_for_day(itinerary, item.day_number)
+    if plan_items is not None:
+        matched = [
+            index for index, activity in enumerate(plan_items)
+            if activity.get("order") == item.order_index and activity.get("place_id") == item.place_id
+        ]
+        if len(matched) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Không thể xác định chính xác hoạt động trong lịch trình",
+            )
+        if matched and not _day_items(db, itinerary_id, item.day_number).filter(
+            ItineraryItem.id != item_id,
+            ItineraryItem.order_index == item.order_index,
+            ItineraryItem.place_id == item.place_id,
+        ).first():
+            index = matched[0]
+            _set_plan_items_for_day(itinerary, item.day_number, plan_items[:index] + plan_items[index + 1:])
+
     db.delete(item)
     db.commit()
 
     return {"status": "success", "message": f"Đã xóa điểm dừng chân {item_id}"}
+
+
+@router.delete(
+    "/{itinerary_id}/days/{day_number}/activities/{order}",
+    summary="[Protected] Xóa hoạt động cũ chỉ lưu trong lịch trình",
+)
+def delete_itinerary_activity(
+    itinerary_id: int,
+    day_number: int,
+    order: int,
+    expected: ItineraryPlanItem,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    itinerary = _lock_itinerary_for_item_edit(db, itinerary_id, current_user.id)
+    plan_items = _plan_items_for_day(itinerary, day_number) or []
+    matched = [(index, activity) for index, activity in enumerate(plan_items) if activity.get("order") == order]
+    if not matched:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hoạt động này")
+    if len(matched) != 1 or ItineraryPlanItem.model_validate(matched[0][1]) != expected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hoạt động đã thay đổi. Hãy tải lại lịch trình trước khi xóa.",
+        )
+    if _day_items(db, itinerary_id, day_number).filter(
+        ItineraryItem.order_index == order,
+        ItineraryItem.place_id == expected.place_id,
+    ).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hoạt động đã có điểm dừng tương ứng. Hãy tải lại lịch trình trước khi xóa.",
+        )
+    index, _ = matched[0]
+    _set_plan_items_for_day(itinerary, day_number, plan_items[:index] + plan_items[index + 1:])
+    db.commit()
+    return {"status": "success", "message": "Đã xóa hoạt động"}

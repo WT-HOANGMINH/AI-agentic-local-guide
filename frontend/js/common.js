@@ -22,7 +22,7 @@ const esc = s => String(s ?? '').replace(
 
 // ===== HIEN THI THONG BAO =====
 
-function flash(message, type = 'danger', target = '#message') {
+function flash(message, type = 'danger', target = '#message', scroll = true) {
   const box = $(target);
 
   if (box) {
@@ -32,10 +32,12 @@ function flash(message, type = 'danger', target = '#message') {
       </div>
     `;
 
-    box.scrollIntoView({
-      behavior: 'smooth',
-      block: 'nearest'
-    });
+    if (scroll) {
+      box.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest'
+      });
+    }
   }
 }
 
@@ -475,6 +477,8 @@ function placeCard(p, fav = false, eagerImage = false) {
                 <button
                   type="button"
                   data-add="${esc(p.id)}"
+                  data-place-name="${esc(p.name)}"
+                  aria-haspopup="dialog"
                   class="btn btn-sm btn-outline-secondary"
                 >
                   + Lịch trình
@@ -504,7 +508,7 @@ function markItineraryButton(button, added) {
   button.classList.toggle('btn-success', added);
   button.classList.toggle('btn-outline-secondary', !added);
 
-  button.disabled = added;
+  button.title = added ? 'Chọn lịch trình hoặc ngày khác' : 'Chọn ngày để thêm địa điểm';
 }
 
 // Cap nhat trang thai cac nut khi tai danh sach
@@ -515,7 +519,8 @@ async function syncItineraryButtons(container) {
   if (!buttons.length) return;
 
   try {
-    const ids = await API.itinerary();
+    const selectedItinerary = new URLSearchParams(location.search).get('itinerary');
+    const ids = await API.itinerary(selectedItinerary);
     const savedIds = new Set(ids.map(Number));
 
     buttons.forEach(button => {
@@ -534,81 +539,204 @@ async function syncItineraryButtons(container) {
     );
   }
 }
-async function wirePlaceActions(container) {
+function itineraryDateAfter(startDate, offset) {
+  const stamp = Date.parse(`${startDate}T00:00:00Z`);
+  return Number.isFinite(stamp)
+    ? new Date(stamp + offset * 86400000).toISOString().slice(0, 10)
+    : '';
+}
 
+async function openItineraryPicker(place, opener, onAdded) {
+  if (document.getElementById('itinerary-picker')) return;
+  const context = new URLSearchParams(location.search);
+  const dialog = document.createElement('dialog');
+  dialog.id = 'itinerary-picker';
+  dialog.className = 'itinerary-picker';
+  dialog.setAttribute('aria-labelledby', 'itinerary-picker-title');
+  dialog.innerHTML = `
+    <form>
+      <header class="itinerary-picker-header">
+        <div>
+          <h2 id="itinerary-picker-title">Thêm vào lịch trình</h2>
+          <p>${esc(place.name)}</p>
+        </div>
+        <button type="button" class="btn-close" aria-label="Đóng"></button>
+      </header>
+      <label class="itinerary-picker-field">
+        Lịch trình
+        <select name="trip" class="form-select" disabled autofocus>
+          <option>Đang tải lịch trình…</option>
+        </select>
+      </label>
+      <fieldset class="itinerary-picker-new" hidden disabled>
+        <label class="itinerary-picker-field">
+          Tên lịch trình
+          <input class="form-control" name="title" value="Lịch trình Đà Nẵng" minlength="2" maxlength="150" required>
+        </label>
+        <div class="itinerary-picker-grid">
+          <label class="itinerary-picker-field">
+            <span>Ngày bắt đầu <span class="itinerary-picker-optional">(tùy chọn)</span></span>
+            <input class="form-control" name="startDate" type="date">
+          </label>
+          <label class="itinerary-picker-field">
+            Số ngày
+            <input class="form-control" name="totalDays" type="number" min="1" max="30" step="1" value="1" required>
+          </label>
+        </div>
+      </fieldset>
+      <label class="itinerary-picker-field">
+        Bạn muốn đi vào ngày nào?
+        <select name="day" class="form-select" disabled required></select>
+      </label>
+      <p class="itinerary-picker-error" role="alert" hidden></p>
+      <footer class="itinerary-picker-actions">
+        <button type="button" class="btn btn-outline-secondary" data-cancel>Hủy</button>
+        <button type="submit" class="btn btn-primary" id="itinerary-picker-submit" disabled>Thêm địa điểm</button>
+      </footer>
+    </form>`;
+
+  document.body.append(dialog);
+  const form = dialog.querySelector('form');
+  const tripSelect = form.elements.trip;
+  const daySelect = form.elements.day;
+  const newFields = dialog.querySelector('fieldset');
+  const submit = dialog.querySelector('[type="submit"]');
+  const closeButtons = [...dialog.querySelectorAll('.btn-close, [data-cancel]')];
+  const errorBox = dialog.querySelector('.itinerary-picker-error');
+  let trips = [];
+  let saving = false;
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = !message;
+  }
+
+  function selectedTrip() {
+    return trips.find(trip => String(trip.id) === tripSelect.value);
+  }
+
+  function selectedNumberOfDays() {
+    return Number(selectedTrip()?.total_days || form.elements.totalDays.value);
+  }
+
+  function updateDays(preferredDay = daySelect.value) {
+    const trip = selectedTrip();
+    const creating = tripSelect.value === 'new';
+    newFields.hidden = !creating;
+    newFields.disabled = !creating;
+    const totalDays = selectedNumberOfDays();
+    const count = Number.isInteger(totalDays) && totalDays >= 1 && totalDays <= 30 ? totalDays : 0;
+    const startDate = trip?.start_date || (creating ? form.elements.startDate.value : '');
+    daySelect.innerHTML = Array.from({ length: count }, (_, index) => {
+      const date = itineraryDateAfter(startDate, index);
+      const caption = date ? ` · ${date.slice(8, 10)}/${date.slice(5, 7)}` : '';
+      return `<option value="${index + 1}">Ngày ${index + 1}${caption}</option>`;
+    }).join('');
+    if (Number(preferredDay) >= 1 && Number(preferredDay) <= count) daySelect.value = preferredDay;
+    daySelect.disabled = !count;
+    submit.disabled = !count;
+  }
+
+  closeButtons.forEach(button => button.addEventListener('click', () => dialog.close()));
+  dialog.addEventListener('cancel', event => {
+    if (saving) event.preventDefault();
+  });
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (opener.isConnected) opener.focus();
+  });
+  tripSelect.addEventListener('change', () => {
+    showError('');
+    updateDays(tripSelect.value === context.get('itinerary') ? context.get('day') : '1');
+  });
+  form.elements.totalDays.addEventListener('input', () => updateDays());
+  form.elements.startDate.addEventListener('change', () => updateDays());
+  daySelect.addEventListener('change', () => showError(''));
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (saving || tripSelect.disabled || !daySelect.value) return;
+    const trip = selectedTrip();
+    const day = Number(daySelect.value);
+    const totalDays = selectedNumberOfDays();
+    const title = form.elements.title.value.trim();
+    if (!trip && title.length < 2) {
+      showError('Tên lịch trình cần ít nhất 2 ký tự.');
+      return;
+    }
+
+    saving = true;
+    submit.disabled = true;
+    closeButtons.forEach(button => { button.disabled = true; });
+    showError('');
+    try {
+      if (trip) {
+        await API.addPlaceToItinerary(trip.id, place, day);
+      } else {
+        const startDate = form.elements.startDate.value || null;
+        const endDate = startDate ? itineraryDateAfter(startDate, totalDays - 1) : null;
+        await API.createItineraryWithPlace({ title, startDate, endDate, totalDays, place, day });
+      }
+    } catch (error) {
+      showError(error.message || 'Không thể thêm địa điểm.');
+      return;
+    } finally {
+      saving = false;
+      closeButtons.forEach(button => { button.disabled = false; });
+      submit.disabled = false;
+    }
+
+    dialog.close();
+    onAdded();
+    flash(`Đã thêm ${place.name} vào Ngày ${day}.`, 'success', '#message', false);
+  });
+  dialog.showModal();
+  try {
+    trips = await API.itinerarySummaries();
+    if (!dialog.open) return;
+    tripSelect.innerHTML = trips.map(trip => (
+      `<option value="${esc(trip.id)}">${esc(trip.title)} · ${esc(trip.total_days)} ngày</option>`
+    )).join('') + '<option value="new">+ Tạo lịch trình mới</option>';
+    const requestedTrip = context.get('itinerary');
+    if (trips.some(trip => String(trip.id) === requestedTrip)) tripSelect.value = requestedTrip;
+    tripSelect.disabled = false;
+    updateDays(tripSelect.value === requestedTrip ? context.get('day') : '1');
+    tripSelect.focus();
+  } catch (error) {
+    showError(error.status === 401
+      ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để lưu địa điểm.'
+      : error.message || 'Không thể tải lịch trình.');
+  }
+}
+
+function wirePlaceActions(container) {
   container.addEventListener('click', async event => {
-
-    const favoriteButton =
-      event.target.closest('[data-favorite]');
-
-    const addButton =
-      event.target.closest('[data-add]');
+    const favoriteButton = event.target.closest('[data-favorite]');
+    const addButton = event.target.closest('[data-add]');
 
     try {
-
       if (favoriteButton) {
-
         const id = Number(favoriteButton.dataset.favorite);
-
         await API.toggleFavorite(id);
-
-        const wasSaved =
-          favoriteButton.textContent.includes('Đã lưu');
-
-        favoriteButton.textContent = wasSaved
-          ? '♡ Yêu thích'
-          : '♥ Đã lưu';
-
+        const wasSaved = favoriteButton.textContent.includes('Đã lưu');
+        favoriteButton.textContent = wasSaved ? '♡ Yêu thích' : '♥ Đã lưu';
         favoriteButton.classList.toggle('btn-primary');
         favoriteButton.classList.toggle('btn-outline-secondary');
       }
 
-
-if (addButton) {
-
-  if (addButton.disabled) return;
-
-  addButton.disabled = true;
-
-  try {
-    const ids = await API.itinerary();
-    const id = Number(addButton.dataset.add);
-
-    const alreadyAdded = ids.some(
-      savedId => Number(savedId) === id
-    );
-
-    if (alreadyAdded) {
-      markItineraryButton(addButton, true);
-      flash('Địa điểm đã có trong lịch trình.', 'info');
-      return;
-    }
-
-    await API.saveItinerary([...ids, id]);
-
-    // Doi nut sang mau xanh sau khi luu thanh cong
-    markItineraryButton(addButton, true);
-
-    flash(
-      'Đã thêm vào lịch trình thành công!',
-      'success'
-    );
-
-  } catch (error) {
-    addButton.disabled = false;
-
-    flash(
-      error.message || 'Không thể thêm vào lịch trình.'
-    );
-  }
-}
-
+      if (addButton) {
+        const id = Number(addButton.dataset.add);
+        const name = addButton.dataset.placeName || 'Địa điểm';
+        await openItineraryPicker({ id, name }, addButton, () => {
+          container.querySelectorAll('[data-add]').forEach(button => {
+            if (Number(button.dataset.add) === id) markItineraryButton(button, true);
+          });
+        });
+      }
     } catch (error) {
-      flash(error.message);
+      flash(error.message || 'Không thể cập nhật địa điểm.');
     }
   });
 }
-
 
 // =========================================
 // KHOI TAO WEBSITE

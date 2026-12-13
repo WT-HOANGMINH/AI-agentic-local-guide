@@ -6,10 +6,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
-  <meta
-    name="description"
-    content="Agentic AI Local Guide — Du lịch Đà Nẵng"
-  >
+  <meta name="description" content="Xem và chỉnh sửa lịch trình đã lưu trên DaNangGuide.">
 
   <!-- Bootstrap CSS -->
   <link
@@ -18,59 +15,58 @@
   >
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=ocean-blue-2">
+  <link rel="stylesheet" href="css/style.css?v=itinerary-planner-1">
+  <link rel="stylesheet" href="css/itinerary.css?v=itinerary-view-1">
 
   <title>Lịch trình của tôi | DaNang Guide</title>
 </head>
 
-<body>
+<body class="itinerary-page">
 
   <!-- Thanh điều hướng -->
   <div id="site-nav"></div>
 
-  <!-- Nội dung chính -->
-  <main class="container page">
-
-    <!-- Tiêu đề trang -->
-    <div class="section-head">
-
-      <div>
-        <div class="eyebrow">Trip planner</div>
-
-        <h1 class="mb-1">
-          Lịch trình của tôi
-        </h1>
-
-        <p class="muted mb-0">
-          Lịch trình AI đã lưu và các hoạt động trong từng ngày.
-        </p>
+  <main class="container itinerary-shell">
+    <header class="itinerary-hero">
+      <div class="itinerary-hero-content">
+        <h1>Lịch trình của tôi</h1>
+        <p>Xem và chỉnh sửa các điểm dừng theo từng ngày.</p>
+        <a href="places.html" class="itinerary-hero-link">Khám phá địa điểm <span aria-hidden="true">→</span></a>
       </div>
+    </header>
 
-      <!-- Số lượng lịch trình -->
-      <span class="tag" id="itinerary-count">
-        0 lịch trình
-      </span>
+    <dl class="itinerary-overview" aria-label="Tổng quan lịch trình">
+      <div>
+        <dt>Lịch trình đã lưu</dt>
+        <dd id="itinerary-count">—</dd>
+      </div>
+      <div>
+        <dt>Số ngày</dt>
+        <dd id="summary-days">—</dd>
+      </div>
+      <div>
+        <dt>Điểm dừng</dt>
+        <dd id="summary-stops">—</dd>
+      </div>
+    </dl>
 
-    </div>
-
-    <!-- Thông báo -->
     <div id="message"></div>
-
-    <!-- Danh sách lịch trình -->
-    <section class="card-soft p-4">
-
-      <div id="itinerary-list"></div>
-
-      <a
-        href="places.html"
-        class="btn btn-primary mt-3"
-      >
-        + Thêm địa điểm
-      </a>
-
-    </section>
-
+    <div id="itinerary-list" class="itinerary-list" aria-busy="true">
+      <p class="itinerary-notice" role="status">Đang tải lịch trình…</p>
+    </div>
   </main>
+
+  <dialog id="itinerary-delete-dialog" class="itinerary-delete-dialog"
+          aria-labelledby="itinerary-delete-title" aria-describedby="itinerary-delete-description">
+    <form method="dialog">
+      <h2 id="itinerary-delete-title"></h2>
+      <p id="itinerary-delete-description"></p>
+      <div class="itinerary-dialog-actions">
+        <button type="submit" class="btn btn-outline-secondary" value="cancel" autofocus>Hủy</button>
+        <button type="submit" class="btn btn-danger" value="confirm" id="itinerary-confirm-delete">Xóa</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Chân trang -->
   <div id="site-footer"></div>
@@ -85,13 +81,13 @@
   <script src="js/data.js"></script>
 
   <!-- API -->
-  <script src="js/api.js?v=oauth-restore-1"></script>
+  <script src="js/api.js?v=itinerary-planner-1"></script>
 
   <!-- Thành phần giao diện chung -->
-  <script src="js/common.js?v=oauth-restore-1"></script>
+  <script src="js/common.js?v=itinerary-planner-1"></script>
 
   <!-- Xử lý lịch trình -->
-  <script src="js/itinerary.js?v=chat-save-1"></script>
+  <script src="js/itinerary.js?v=itinerary-view-1"></script>
   <script src="js/oauth-ui.js?v=oauth-restore-1"></script>
 
 </body>
